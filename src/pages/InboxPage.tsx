@@ -1,3 +1,4 @@
+
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Ban,
@@ -9,7 +10,6 @@ import {
   LockOpen,
   LogOut,
   CheckCircle2,
-  Download,
 } from 'lucide-react';
 import type { InboxMessage, InboxResponse, UserProfile } from '../lib/types';
 import { clearStoredSession, type StoredSession } from '../lib/storage';
@@ -17,12 +17,10 @@ import { APP_ASSETS } from '../lib/assets';
 import { HintUnlockModal } from '../components/HintUnlockModal';
 import { StoryCardModal } from '../components/StoryCardModal';
 import { ReportAbuseModal } from '../components/ReportAbuseModal';
-import { QrTransferCard } from '../components/QrTransferCard';
 
 interface InboxPageProps {
   session: StoredSession | null;
   siteUrl: string;
-  apkUrl: string;
   onNavigate: (path: string) => void;
   onStreakUpdate: (streakCount: number, isFrozen: boolean) => void;
   onLogout: () => void;
@@ -30,12 +28,19 @@ interface InboxPageProps {
 }
 
 function formatRelativeTime(iso: string): string {
-  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  const diffSec = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(iso).getTime()) / 1000)
+  );
+
   if (diffSec < 60) return 'Just now';
+
   const min = Math.floor(diffSec / 60);
   if (min < 60) return `${min}m ago`;
+
   const hrs = Math.floor(min / 60);
   if (hrs < 24) return `${hrs}h ago`;
+
   const days = Math.floor(hrs / 24);
   return `${days}d ago`;
 }
@@ -43,7 +48,6 @@ function formatRelativeTime(iso: string): string {
 export function InboxPage({
   session,
   siteUrl,
-  apkUrl,
   onNavigate,
   onStreakUpdate,
   onLogout,
@@ -61,8 +65,10 @@ export function InboxPage({
 
   const loadInbox = useCallback(async () => {
     if (!session) return;
+
     setLoading(true);
     setError('');
+
     try {
       const res = await fetch(
         `/api/inbox?username=${encodeURIComponent(session.username)}`,
@@ -70,11 +76,14 @@ export function InboxPage({
           headers: { Authorization: `Bearer ${session.secretToken}` },
         }
       );
+
       const data = (await res.json()) as InboxResponse & { error?: string };
+
       if (!res.ok) {
         setError(data.error || 'Could not load inbox.');
         return;
       }
+
       setUser(data.user);
       setMessages(data.messages);
       setBlockedCount(data.blockedCount);
@@ -100,13 +109,16 @@ export function InboxPage({
             referrerPolicy="no-referrer"
             className="w-24 h-24 object-contain"
           />
+
           <h1 className="font-display font-black text-3xl text-[#3C3C3C]">
             Your private inbox
           </h1>
+
           <p className="text-sm font-medium text-[#777777] max-w-sm">
-            Claim a username first. Your silent ownership token keeps your anonymous messages
-            private to your browser and synced Android app.
+            Claim a username first. Your silent ownership token keeps your
+            anonymous messages private to your browser.
           </p>
+
           <button
             type="button"
             onClick={() => onNavigate('/')}
@@ -131,7 +143,9 @@ export function InboxPage({
         },
         body: JSON.stringify({ username: session.username, messageId }),
       });
+
       const data = await res.json();
+
       if (res.ok) {
         setMessages((prev) => prev.filter((m) => m.id !== messageId));
         setBlockedCount(data.blockedCount ?? blockedCount + 1);
@@ -153,15 +167,15 @@ export function InboxPage({
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 pb-12 space-y-6">
-      {/* Header row */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-display font-black text-3xl text-[#3C3C3C]">
             @{session.username}&apos;s Inbox
           </h1>
+
           <p className="text-xs font-semibold text-[#777777] mt-0.5 tabular-nums">
-            {humanMessageCount} anonymous {humanMessageCount === 1 ? 'note' : 'notes'} ·{' '}
-            {blockedCount} blocked
+            {humanMessageCount} anonymous{' '}
+            {humanMessageCount === 1 ? 'note' : 'notes'} · {blockedCount} blocked
           </p>
         </div>
 
@@ -171,9 +185,12 @@ export function InboxPage({
             onClick={loadInbox}
             className="btn-duo-white min-h-[44px] px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+            />
             <span>Refresh</span>
           </button>
+
           <button
             type="button"
             onClick={handleSignOut}
@@ -185,82 +202,56 @@ export function InboxPage({
         </div>
       </div>
 
-      {/* Top Desktop Split: Streak Card + QR Transfer */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        <div className="lg:col-span-6 flex">
-          {user?.isFrozen ? (
-            <section className="w-full rounded-3xl border-2 border-[#1CB0F6] border-b-[5px] bg-[#EBF7FF] p-5 flex flex-col justify-between gap-4">
-              <div className="flex items-start gap-3.5">
-                <div className="w-12 h-12 rounded-2xl bg-white border-2 border-[#1CB0F6] flex items-center justify-center shrink-0">
-                  <Snowflake className="w-6 h-6 text-[#1CB0F6]" />
-                </div>
-                <div>
-                  <h2 className="font-display font-black text-xl text-[#3C3C3C]">
-                    Streak Frozen! Watch 2 Video Ads to Repair
-                  </h2>
-                  <p className="text-xs sm:text-sm font-semibold text-[#1899D6] mt-0.5">
-                    Restore your {user.streakCount}-day streak inside the Unfiltered26 Android app.
-                  </p>
-                </div>
+      <div className="grid grid-cols-1 gap-4">
+        {user?.isFrozen ? (
+          <section className="w-full rounded-3xl border-2 border-[#1CB0F6] border-b-[5px] bg-[#EBF7FF] p-5 flex flex-col justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-white border-2 border-[#1CB0F6] flex items-center justify-center shrink-0">
+                <Snowflake className="w-6 h-6 text-[#1CB0F6]" />
               </div>
-              {apkUrl ? (
-                <a
-                  href={apkUrl}
-                  download="Unfiltered26.apk"
-                  className="btn-duo-gold min-h-[44px] px-5 py-2.5 rounded-2xl text-sm inline-flex items-center justify-center gap-2 self-start"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Open Android APK to Repair</span>
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('/download')}
-                  className="btn-duo-gold min-h-[44px] px-5 py-2.5 rounded-2xl text-sm inline-flex items-center justify-center gap-2 self-start cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>View APK Status</span>
-                </button>
-              )}
-            </section>
-          ) : (
-            <section className="w-full card-duo p-5 flex items-center justify-between gap-4 bg-white">
-              <div className="flex items-center gap-3.5">
-                <img
-                  src={APP_ASSETS.streakFlame}
-                  alt="Streak flame badge"
-                  referrerPolicy="no-referrer"
-                  className="w-12 h-12 object-contain shrink-0"
-                />
-                <div>
-                  <p className="font-display font-black text-lg text-[#3C3C3C] tabular-nums">
-                    {user?.streakCount ?? session.streakCount ?? 1}-day streak active
-                  </p>
-                  <p className="text-xs font-medium text-[#777777]">
-                    Share a story card daily to keep your flame alive.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('/dashboard')}
-                className="btn-duo-green min-h-[44px] px-4 py-2 rounded-xl text-xs whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Share Card
-              </button>
-            </section>
-          )}
-        </div>
 
-        <div className="lg:col-span-6">
-          <QrTransferCard
-            username={session.username}
-            secretToken={session.secretToken}
-            apkUrl={apkUrl}
-            onNavigateDownload={() => onNavigate('/download')}
-            compact
-          />
-        </div>
+              <div>
+                <h2 className="font-display font-black text-xl text-[#3C3C3C]">
+                  Your streak is frozen!
+                </h2>
+
+                <p className="text-xs sm:text-sm font-semibold text-[#1899D6] mt-0.5">
+                  Your {user.streakCount}-day streak is frozen. Streak repair
+                  will need to be supported through the web experience.
+                </p>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <section className="w-full card-duo p-5 flex items-center justify-between gap-4 bg-white">
+            <div className="flex items-center gap-3.5">
+              <img
+                src={APP_ASSETS.streakFlame}
+                alt="Streak flame badge"
+                referrerPolicy="no-referrer"
+                className="w-12 h-12 object-contain shrink-0"
+              />
+
+              <div>
+                <p className="font-display font-black text-lg text-[#3C3C3C] tabular-nums">
+                  {user?.streakCount ?? session.streakCount ?? 1}-day streak active
+                </p>
+
+                <p className="text-xs font-medium text-[#777777]">
+                  Share a story card daily to keep your flame alive.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('/dashboard')}
+              className="btn-duo-green min-h-[44px] px-4 py-2 rounded-xl text-xs whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Share Card
+            </button>
+          </section>
+        )}
       </div>
 
       {error && (
@@ -269,7 +260,6 @@ export function InboxPage({
         </div>
       )}
 
-      {/* Loading Skeletons */}
       {loading && messages.length === 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[1, 2].map((n) => (
@@ -289,10 +279,12 @@ export function InboxPage({
           <h2 className="font-display font-black text-2xl text-[#3C3C3C]">
             No messages yet
           </h2>
+
           <p className="text-sm font-medium text-[#777777] max-w-sm mx-auto">
-            Post your 9:16 story card on WhatsApp Status, Instagram Stories, or TikTok to bring
-            real anonymous confessions into your inbox.
+            Post your 9:16 story card on WhatsApp Status, Instagram Stories, or
+            TikTok to bring real anonymous confessions into your inbox.
           </p>
+
           <button
             type="button"
             onClick={() => onNavigate('/dashboard')}
@@ -303,13 +295,13 @@ export function InboxPage({
         </div>
       ) : (
         <>
-          {/* Distinct Empty State Reminder when only the initial bot welcome message exists */}
           {humanMessageCount === 0 && (
             <div className="rounded-2xl border-2 border-[#E5E5E5] bg-white px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <p className="text-xs sm:text-sm font-semibold text-[#555555]">
-                Waiting for your first real anonymous confession! Share your Story Card link to
-                start receiving messages below.
+                Waiting for your first real anonymous confession! Share your
+                Story Card link to start receiving messages below.
               </p>
+
               <button
                 type="button"
                 onClick={() => onNavigate('/dashboard')}
@@ -320,20 +312,31 @@ export function InboxPage({
             </div>
           )}
 
-          {/* Responsive 2-Column Message Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {messages.map((msg) => (
-              <article key={msg.id} className="card-duo p-5 sm:p-6 flex flex-col justify-between gap-4">
+              <article
+                key={msg.id}
+                className="card-duo p-5 sm:p-6 flex flex-col justify-between gap-4"
+              >
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#777777]">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className={msg.isSystemBot ? 'text-[#58A700]' : 'text-[#A560E8]'}>
+                      <span
+                        className={
+                          msg.isSystemBot
+                            ? 'text-[#58A700]'
+                            : 'text-[#A560E8]'
+                        }
+                      >
                         {msg.isSystemBot ? 'Unfiltered26 Bot' : 'Anonymous'}
                       </span>
+
                       <span aria-hidden="true">·</span>
                       <span>{formatRelativeTime(msg.createdAt)}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">{msg.unlockedTier}/3 clues</span>
+                      <span className="tabular-nums">
+                        {msg.unlockedTier}/3 clues
+                      </span>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -357,6 +360,7 @@ export function InboxPage({
                           >
                             Confirm
                           </button>
+
                           <button
                             type="button"
                             onClick={() => setConfirmBlockId(null)}
@@ -394,6 +398,7 @@ export function InboxPage({
                           <span>Device: {msg.hintDevice}</span>
                         </p>
                       )}
+
                       {msg.hintLocation && (
                         <p className="flex items-center gap-1.5">
                           <CheckCircle2 className="w-4 h-4 text-[#A560E8] shrink-0" />
@@ -402,6 +407,7 @@ export function InboxPage({
                           </span>
                         </p>
                       )}
+
                       {msg.hintAiClue && (
                         <p className="flex items-start gap-1.5">
                           <CheckCircle2 className="w-4 h-4 text-[#E5A400] shrink-0 mt-0.5" />
@@ -430,6 +436,7 @@ export function InboxPage({
                       </>
                     )}
                   </button>
+
                   <button
                     type="button"
                     onClick={() => setSelectedReplyMsg(msg)}
@@ -451,8 +458,6 @@ export function InboxPage({
         message={selectedHintMsg}
         username={session.username}
         secretToken={session.secretToken}
-        apkUrl={apkUrl}
-        onNavigateDownload={() => onNavigate('/download')}
       />
 
       <StoryCardModal
@@ -470,7 +475,9 @@ export function InboxPage({
         onClose={() => setReportTargetMsg(null)}
         targetUsername={session.username}
         messageId={reportTargetMsg?.id}
-        onSubmitted={() => onToast('success', 'Abuse report submitted. Thank you.')}
+        onSubmitted={() =>
+          onToast('success', 'Abuse report submitted. Thank you.')
+        }
       />
     </div>
   );

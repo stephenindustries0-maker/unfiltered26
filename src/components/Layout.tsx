@@ -1,5 +1,6 @@
+
 import React from 'react';
-import { Flame, Home, Inbox, LayoutGrid, Download } from 'lucide-react';
+import { Flame, Home, Inbox, LayoutGrid } from 'lucide-react';
 import { getSiteDisplayHost } from '../../lib/env';
 import type { StoredSession } from '../lib/storage';
 
@@ -27,7 +28,6 @@ export function Layout({
   const navItems = [
     { path: '/dashboard', label: 'Dashboard', icon: LayoutGrid },
     { path: '/inbox', label: 'Inbox', icon: Inbox },
-    { path: '/download', label: 'Android App', icon: Download },
   ];
 
   const isActive = (target: string) =>
@@ -54,6 +54,7 @@ export function Layout({
             >
               {navItems.map((item) => {
                 const active = isActive(item.path);
+
                 return (
                   <button
                     key={item.path}
@@ -105,25 +106,25 @@ export function Layout({
         </header>
       )}
 
-      <main className={`flex-1 w-full overflow-x-hidden ${!hideChrome ? 'pb-20 md:pb-8' : 'pb-8'}`}>
+      <main
+        className={`flex-1 w-full overflow-x-hidden ${
+          !hideChrome ? 'pb-20 md:pb-8' : 'pb-8'
+        }`}
+      >
         {children}
       </main>
 
       <footer className="border-t-2 border-[#E5E5E5] bg-white pb-20 md:pb-0">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-semibold text-[#777777]">
           <div className="flex items-center gap-2">
-            <span className="font-display font-extrabold text-[#3C3C3C]">Unfiltered26</span>
+            <span className="font-display font-extrabold text-[#3C3C3C]">
+              Unfiltered26
+            </span>
             <span aria-hidden="true">·</span>
             <span>{displayHost}</span>
           </div>
+
           <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-            <button
-              type="button"
-              onClick={() => onNavigate('/download')}
-              className="min-h-[44px] px-1 hover:text-[#3C3C3C] transition-colors cursor-pointer"
-            >
-              Android APK
-            </button>
             <button
               type="button"
               onClick={() => onNavigate('/privacy-policy')}
@@ -131,6 +132,7 @@ export function Layout({
             >
               Privacy Policy
             </button>
+
             <button
               type="button"
               onClick={() => onNavigate('/terms')}
@@ -138,6 +140,7 @@ export function Layout({
             >
               Terms
             </button>
+
             <a
               href="/app-ads.txt"
               className="min-h-[44px] px-1 flex items-center hover:text-[#3C3C3C] transition-colors"
@@ -151,16 +154,16 @@ export function Layout({
       {!hideChrome && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t-2 border-[#E5E5E5] grid grid-cols-4 h-16"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t-2 border-[#E5E5E5] grid grid-cols-3 h-16"
         >
           {[
             { path: '/', label: 'Home', icon: Home },
             { path: '/dashboard', label: 'Prompts', icon: LayoutGrid },
             { path: '/inbox', label: 'Inbox', icon: Inbox },
-            { path: '/download', label: 'APK', icon: Download },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = isActive(tab.path);
+
             return (
               <button
                 key={tab.path}
@@ -170,8 +173,13 @@ export function Layout({
                   active ? 'text-[#58CC02]' : 'text-[#777777]'
                 }`}
               >
-                <Icon className="w-5 h-5" strokeWidth={active ? 2.6 : 2} />
-                <span className="text-[11px] font-bold mt-0.5 leading-none">{tab.label}</span>
+                <Icon
+                  className="w-5 h-5"
+                  strokeWidth={active ? 2.6 : 2}
+                />
+                <span className="text-[11px] font-bold mt-0.5 leading-none">
+                  {tab.label}
+                </span>
               </button>
             );
           })}

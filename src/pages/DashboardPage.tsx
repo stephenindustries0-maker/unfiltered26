@@ -1,3 +1,4 @@
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -10,31 +11,34 @@ import {
   PencilLine,
   Share2,
 } from 'lucide-react';
+
 import {
   ALL_PROMPTS_COUNT,
   PROMPT_CATEGORIES,
   getNextUnseenPrompt,
 } from '../lib/prompts';
+
 import { buildPublicShareUrl } from '../../lib/env';
+
 import {
   getActivePrompt,
   getSeenPromptsStorageKey,
   saveActivePrompt,
   type StoredSession,
 } from '../lib/storage';
+
 import {
   STORY_CARD_THEMES,
   renderStoryCardCanvas,
   shareOrDownloadStoryCard,
   type StoryCardTheme,
 } from '../lib/storyCard';
-import { QrTransferCard } from '../components/QrTransferCard';
+
 import { fireCelebrationConfetti } from '../lib/confetti';
 
 interface DashboardPageProps {
   session: StoredSession | null;
   siteUrl: string;
-  apkUrl: string;
   streakCount: number;
   onNavigate: (path: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
@@ -43,29 +47,34 @@ interface DashboardPageProps {
 export function DashboardPage({
   session,
   siteUrl,
-  apkUrl,
   streakCount,
   onNavigate,
   onToast,
 }: DashboardPageProps) {
   const [selectedCatId, setSelectedCatId] = useState(PROMPT_CATEGORIES[0].id);
+
   const [activePrompt, setActivePrompt] = useState(() =>
     getActivePrompt(PROMPT_CATEGORIES[0].prompts[0])
   );
+
   const [customPrompt, setCustomPrompt] = useState('');
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [theme, setTheme] = useState<StoryCardTheme>(STORY_CARD_THEMES[0]);
   const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState(false);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const selectedCategory = useMemo(
-    () => PROMPT_CATEGORIES.find((c) => c.id === selectedCatId) || PROMPT_CATEGORIES[0],
+    () =>
+      PROMPT_CATEGORIES.find((c) => c.id === selectedCatId) ||
+      PROMPT_CATEGORIES[0],
     [selectedCatId]
   );
 
   useEffect(() => {
     if (!session || !canvasRef.current) return;
+
     renderStoryCardCanvas({
       canvas: canvasRef.current,
       username: session.username,
@@ -83,10 +92,12 @@ export function DashboardPage({
           <h1 className="font-display font-black text-3xl text-[#3C3C3C]">
             Claim your link first
           </h1>
+
           <p className="text-sm font-medium text-[#777777] max-w-sm">
-            Pick a username on the home page to unlock the 8-category Prompt Studio and live 9:16
-            Story Card Generator.
+            Pick a username on the home page to unlock the 8-category Prompt
+            Studio and live 9:16 Story Card Generator.
           </p>
+
           <button
             type="button"
             onClick={() => onNavigate('/')}
@@ -100,23 +111,35 @@ export function DashboardPage({
   }
 
   const shareUrlDisplay = buildPublicShareUrl(siteUrl, session.username);
-  const shareUrlWithPrompt = buildPublicShareUrl(siteUrl, session.username, activePrompt);
-  const previewPath = `/u/${encodeURIComponent(session.username)}?prompt=${encodeURIComponent(activePrompt)}`;
+
+  const shareUrlWithPrompt = buildPublicShareUrl(
+    siteUrl,
+    session.username,
+    activePrompt
+  );
+
+  const previewPath = `/u/${encodeURIComponent(
+    session.username
+  )}?prompt=${encodeURIComponent(activePrompt)}`;
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(shareUrlWithPrompt);
     } catch {
       const el = document.createElement('textarea');
+
       el.value = shareUrlWithPrompt;
       document.body.appendChild(el);
       el.select();
       document.execCommand('copy');
       el.remove();
     }
+
     setCopied(true);
     fireCelebrationConfetti();
+
     onToast('success', 'Link copied with your active prompt!');
+
     setTimeout(() => setCopied(false), 2000);
   };
 
@@ -127,33 +150,48 @@ export function DashboardPage({
   };
 
   const handleShuffle = () => {
-    const next = getNextUnseenPrompt(selectedCategory, getSeenPromptsStorageKey());
+    const next = getNextUnseenPrompt(
+      selectedCategory,
+      getSeenPromptsStorageKey()
+    );
+
     setActivePrompt(next);
     saveActivePrompt(next);
   };
 
   const handleSaveCustom = (e: React.FormEvent) => {
     e.preventDefault();
+
     const trimmed = customPrompt.trim();
+
     if (!trimmed) return;
+
     handleSelectPrompt(trimmed.slice(0, 160));
+
     setCustomPrompt('');
+
     onToast('info', 'Custom prompt applied to your Story Card.');
   };
 
   const handleExportCard = async () => {
     if (!canvasRef.current) return;
+
     setExporting(true);
+
     try {
       const outcome = await shareOrDownloadStoryCard(
         canvasRef.current,
         `unfiltered26-${session.username}-${theme.id}.png`,
         `Send me an unfiltered message for 2026: ${shareUrlWithPrompt}`
       );
+
       fireCelebrationConfetti();
+
       onToast(
         'success',
-        outcome === 'shared' ? 'Story card shared!' : 'Saved 1080×1920 Story Card PNG.'
+        outcome === 'shared'
+          ? 'Story card shared!'
+          : 'Saved 1080×1920 Story Card PNG.'
       );
     } catch {
       onToast('error', 'Could not render story card PNG.');
@@ -164,23 +202,34 @@ export function DashboardPage({
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 pb-12 space-y-6">
-      {/* Top Shareable Link Bar */}
+
+      {/* Anonymous Link */}
       <section className="card-duo p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-xs font-bold text-[#777777]">Your live anonymous link</p>
+          <p className="text-xs font-bold text-[#777777]">
+            Your live anonymous link
+          </p>
+
           <h1 className="font-display font-black text-xl sm:text-2xl text-[#3C3C3C] break-all">
             {shareUrlDisplay}
           </h1>
         </div>
+
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={handleCopy}
             className="btn-duo-green min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer"
           >
-            {copied ? <Check className="w-4 h-4" strokeWidth={3} /> : <Copy className="w-4 h-4" />}
+            {copied ? (
+              <Check className="w-4 h-4" strokeWidth={3} />
+            ) : (
+              <Copy className="w-4 h-4" />
+            )}
+
             <span>{copied ? 'Copied!' : 'Copy Link'}</span>
           </button>
+
           <button
             type="button"
             onClick={() => onNavigate(previewPath)}
@@ -189,6 +238,7 @@ export function DashboardPage({
             <ExternalLink className="w-4 h-4" />
             <span>Open Send Page</span>
           </button>
+
           <button
             type="button"
             onClick={() => onNavigate('/inbox')}
@@ -200,17 +250,23 @@ export function DashboardPage({
         </div>
       </section>
 
-      {/* 2-Column Desktop Workspace */}
+      {/* Dashboard Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: 8-Category Prompt Studio */}
+
+        {/* Prompt Studio */}
         <section className="lg:col-span-7 xl:col-span-8 card-duo p-5 sm:p-6 space-y-5">
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="font-display font-black text-2xl text-[#3C3C3C]">Prompt Studio</h2>
+              <h2 className="font-display font-black text-2xl text-[#3C3C3C]">
+                Prompt Studio
+              </h2>
+
               <p className="text-xs font-semibold text-[#777777]">
                 8 categories · {ALL_PROMPTS_COUNT} ready-to-share prompts
               </p>
             </div>
+
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
@@ -220,6 +276,7 @@ export function DashboardPage({
                 <Dices className="w-4 h-4" />
                 <span>Shuffle Dice</span>
               </button>
+
               <button
                 type="button"
                 onClick={() => setShowCustomInput((v) => !v)}
@@ -231,6 +288,7 @@ export function DashboardPage({
             </div>
           </div>
 
+          {/* Custom Prompt */}
           {showCustomInput && (
             <form
               onSubmit={handleSaveCustom}
@@ -244,6 +302,7 @@ export function DashboardPage({
                 placeholder="Write your own question for 2026..."
                 className="flex-1 min-h-[44px] rounded-xl border-2 border-[#E5E5E5] bg-white px-4 py-2 text-sm font-semibold text-[#3C3C3C] focus:outline-none focus:border-[#58CC02]"
               />
+
               <button
                 type="submit"
                 className="btn-duo-green min-h-[44px] px-5 py-2 rounded-xl text-sm whitespace-nowrap cursor-pointer"
@@ -253,10 +312,11 @@ export function DashboardPage({
             </form>
           )}
 
-          {/* Swipeable 8-Category Tabs */}
+          {/* Category Tabs */}
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
             {PROMPT_CATEGORIES.map((cat) => {
               const active = cat.id === selectedCategory.id;
+
               return (
                 <button
                   key={cat.id}
@@ -269,13 +329,17 @@ export function DashboardPage({
                   }`}
                   style={
                     active
-                      ? { backgroundColor: cat.color, borderColor: cat.darkColor }
+                      ? {
+                          backgroundColor: cat.color,
+                          borderColor: cat.darkColor,
+                        }
                       : undefined
                   }
                 >
                   <span className="mr-1.5" aria-hidden="true">
                     {cat.emoji}
                   </span>
+
                   <span>{cat.shortName}</span>
                 </button>
               );
@@ -286,6 +350,7 @@ export function DashboardPage({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[620px] overflow-y-auto pr-1">
             {selectedCategory.prompts.map((prompt) => {
               const isSelected = prompt === activePrompt;
+
               return (
                 <button
                   key={prompt}
@@ -300,6 +365,7 @@ export function DashboardPage({
                   <span className="font-display font-bold text-sm text-[#3C3C3C] leading-snug">
                     {prompt}
                   </span>
+
                   <span
                     className={`text-xs font-extrabold ${
                       isSelected ? 'text-[#58A700]' : 'text-[#999999]'
@@ -313,26 +379,38 @@ export function DashboardPage({
           </div>
         </section>
 
-        {/* Right: Sticky Live 9:16 Story Card Preview + Streak + QR Sync */}
+        {/* Story Card Generator */}
         <aside className="lg:col-span-5 xl:col-span-4 space-y-4 lg:sticky lg:top-20">
+
           <div className="card-duo p-5 space-y-4">
+
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-display font-black text-lg text-[#3C3C3C]">
                 Live 9:16 Story Card
               </h2>
+
               <span className="text-xs font-extrabold text-[#E5A400] inline-flex items-center gap-1 tabular-nums">
-                <Flame className="w-4 h-4 text-[#FF9600]" fill="currentColor" />
+                <Flame
+                  className="w-4 h-4 text-[#FF9600]"
+                  fill="currentColor"
+                />
                 {streakCount}d streak
               </span>
             </div>
 
+            {/* Story Card Canvas */}
             <div className="mx-auto w-full max-w-[240px] aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#E5E5E5] bg-[#F7F7F7]">
-              <canvas ref={canvasRef} className="w-full h-full block object-contain" />
+              <canvas
+                ref={canvasRef}
+                className="w-full h-full block object-contain"
+              />
             </div>
 
+            {/* Themes */}
             <div className="grid grid-cols-2 gap-2">
               {STORY_CARD_THEMES.map((item) => {
                 const active = item.id === theme.id;
+
                 return (
                   <button
                     key={item.id}
@@ -348,27 +426,33 @@ export function DashboardPage({
                       className="w-3 h-3 rounded-full inline-block border border-black/10 shrink-0"
                       style={{ backgroundColor: item.bgTop }}
                     />
+
                     <span className="truncate">{item.name}</span>
                   </button>
                 );
               })}
             </div>
 
+            {/* Export Buttons */}
             <div className="flex flex-col gap-2">
               <button
                 type="button"
                 onClick={handleExportCard}
                 disabled={exporting}
-                className="btn-duo-green w-full min-h-[48px] py-3 rounded-2xl text-sm flex items-center justify-center gap-2 cursor-pointer"
+                className="btn-duo-green w-full min-h-[48px] py-3 rounded-2xl text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 <Share2 className="w-4 h-4" />
-                <span>{exporting ? 'Rendering...' : 'Share / Download Card'}</span>
+
+                <span>
+                  {exporting ? 'Rendering...' : 'Share / Download Card'}
+                </span>
               </button>
+
               <button
                 type="button"
                 onClick={handleExportCard}
                 disabled={exporting}
-                className="btn-duo-white w-full min-h-[44px] py-2.5 rounded-2xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                className="btn-duo-white w-full min-h-[44px] py-2.5 rounded-2xl text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
                 <Download className="w-4 h-4" />
                 <span>Save 1080×1920 PNG</span>
@@ -376,13 +460,6 @@ export function DashboardPage({
             </div>
           </div>
 
-          <QrTransferCard
-            username={session.username}
-            secretToken={session.secretToken}
-            apkUrl={apkUrl}
-            onNavigateDownload={() => onNavigate('/download')}
-            compact
-          />
         </aside>
       </div>
     </div>

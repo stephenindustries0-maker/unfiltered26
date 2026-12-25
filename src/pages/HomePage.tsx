@@ -1,8 +1,8 @@
+
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
-  Download,
   Flame,
   LockOpen,
   Share2,
@@ -56,30 +56,40 @@ export function HomePage({
 
   useEffect(() => {
     setSubmitError('');
+
     if (!cleaned) {
       setAvailability(null);
       return;
     }
-    if (!/^[a-z0-9_]{3,20}$/.test(cleaned)) {
+
+    if (!/^[a-z]{3,20}$/.test(cleaned)) {
       setAvailability({
         available: false,
-        reason: 'Use 3–20 letters, numbers, or underscores.',
+        reason:
+          'Use 3–20 letters only. No numbers, spaces, or special characters.',
       });
       return;
     }
 
     const controller = new AbortController();
+
     const timer = window.setTimeout(async () => {
       setChecking(true);
+
       try {
         const res = await fetch(
           `/api/check-username?username=${encodeURIComponent(cleaned)}`,
           { signal: controller.signal }
         );
+
         const data = await res.json();
-        setAvailability({ available: Boolean(data.available), reason: data.reason || '' });
+
+        setAvailability({
+          available: Boolean(data.available),
+          reason: data.reason || '',
+        });
       } catch {
-        // Ignore aborted requests
+        // Ignore aborted requests.
       } finally {
         setChecking(false);
       }
@@ -93,31 +103,44 @@ export function HomePage({
 
   const handleClaim = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cleaned || !availability?.available) return;
+
+    if (!/^[a-z]{3,20}$/.test(cleaned) || !availability?.available) {
+      return;
+    }
+
     setSubmitting(true);
     setSubmitError('');
+
     try {
       const res = await fetch('/api/claim-username', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: cleaned }),
       });
+
       const data = await res.json();
+
       if (!res.ok) {
         const msg = data.error || 'Could not claim username.';
         setSubmitError(msg);
         onToast('error', msg);
         return;
       }
+
       const nextSession: StoredSession = {
         username: data.username,
         secretToken: data.secret_token,
         streakCount: data.user?.streakCount ?? 1,
       };
+
       saveStoredSession(nextSession);
       onSessionChange(nextSession);
       fireCelebrationConfetti();
-      onToast('success', `Claimed @${data.username}! Share your first story card.`);
+
+      onToast(
+        'success',
+        `Claimed @${data.username}! Share your first story card.`
+      );
       onNavigate('/dashboard');
     } catch {
       const msg = 'Network error. Please try again.';
@@ -130,9 +153,7 @@ export function HomePage({
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 pb-12 sm:pt-10 lg:pt-12">
-      {/* Split 2-Column Desktop Hero */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-        {/* Left: Bold Headline, Mascot & Username Claim Form */}
         <div className="lg:col-span-7 flex flex-col gap-5">
           <div className="flex items-center gap-3.5">
             <img
@@ -141,30 +162,39 @@ export function HomePage({
               referrerPolicy="no-referrer"
               className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border-2 border-[#E5E5E5] p-1 object-contain shrink-0"
             />
+
             <h1 className="font-display font-black text-3xl sm:text-5xl text-[#3C3C3C] leading-[1.06] tracking-tight text-balance">
               Get unfiltered anonymous confessions for 2026.
             </h1>
           </div>
 
           <p className="text-sm sm:text-lg font-medium text-[#777777] max-w-xl leading-relaxed">
-            Zero emails, zero passwords. Claim your username, post a 9:16 story card on WhatsApp
-            Status, Instagram, or TikTok, and unlock 3 mystery sender clue chests on Android.
+            Zero emails, zero passwords. Claim your username, post a 9:16 story
+            card on WhatsApp Status, Instagram, or TikTok, and receive anonymous
+            confessions directly in your inbox.
           </p>
 
           {session ? (
             <div className="card-duo p-5 sm:p-6 flex flex-col gap-4 max-w-xl">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#777777]">Active inbox handle</p>
+                  <p className="text-xs font-bold text-[#777777]">
+                    Active inbox handle
+                  </p>
                   <p className="font-display font-black text-2xl text-[#3C3C3C] truncate">
                     @{session.username}
                   </p>
                 </div>
+
                 <div className="flex items-center gap-1.5 text-sm font-display font-extrabold text-[#E5A400] tabular-nums shrink-0">
-                  <Flame className="w-5 h-5 text-[#FF9600]" fill="currentColor" />
+                  <Flame
+                    className="w-5 h-5 text-[#FF9600]"
+                    fill="currentColor"
+                  />
                   <span>{session.streakCount ?? 1}d</span>
                 </div>
               </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
@@ -174,6 +204,7 @@ export function HomePage({
                   <span>Open Prompt Studio</span>
                   <ArrowRight className="w-4 h-4" strokeWidth={3} />
                 </button>
+
                 <button
                   type="button"
                   onClick={() => onNavigate('/inbox')}
@@ -184,7 +215,10 @@ export function HomePage({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleClaim} className="card-duo p-5 sm:p-6 flex flex-col gap-4 max-w-xl">
+            <form
+              onSubmit={handleClaim}
+              className="card-duo p-5 sm:p-6 flex flex-col gap-4 max-w-xl"
+            >
               <label
                 htmlFor="claim-username"
                 className="font-display font-extrabold text-sm text-[#3C3C3C]"
@@ -196,6 +230,7 @@ export function HomePage({
                 <span className="font-bold text-[#777777] text-xs sm:text-sm select-none whitespace-nowrap shrink-0">
                   {displayHost}/u/
                 </span>
+
                 <input
                   id="claim-username"
                   type="text"
@@ -207,12 +242,15 @@ export function HomePage({
                   placeholder="yourname"
                   className="w-full min-w-0 bg-transparent font-display font-extrabold text-base text-[#3C3C3C] placeholder:text-[#B0B0B0] focus:outline-none py-2.5"
                 />
+
                 {checking && (
                   <Loader2 className="w-4 h-4 text-[#777777] animate-spin shrink-0 ml-2" />
                 )}
+
                 {!checking && availability?.available && (
                   <CheckCircle2 className="w-5 h-5 text-[#58CC02] shrink-0 ml-2" />
                 )}
+
                 {!checking && availability && !availability.available && (
                   <XCircle className="w-5 h-5 text-[#FF4B4B] shrink-0 ml-2" />
                 )}
@@ -221,7 +259,9 @@ export function HomePage({
               {availability && (
                 <p
                   className={`text-xs font-bold -mt-2 ${
-                    availability.available ? 'text-[#58A700]' : 'text-[#D33131]'
+                    availability.available
+                      ? 'text-[#58A700]'
+                      : 'text-[#D33131]'
                   }`}
                 >
                   {availability.reason}
@@ -236,35 +276,33 @@ export function HomePage({
 
               <button
                 type="submit"
-                disabled={!availability?.available || submitting}
+                disabled={
+                  !availability?.available ||
+                  submitting ||
+                  !/^[a-z]{3,20}$/.test(cleaned)
+                }
                 className="btn-duo-green w-full min-h-[52px] py-3.5 px-6 rounded-2xl text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                <span>{submitting ? 'Claiming Link...' : 'CLAIM MY 2026 LINK'}</span>
+                <span>
+                  {submitting ? 'Claiming Link...' : 'CLAIM MY 2026 LINK'}
+                </span>
                 <ArrowRight className="w-5 h-5" strokeWidth={3} />
               </button>
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#777777]">
                 <span>Protected by silent ownership token</span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('/download')}
-                  className="min-h-[44px] inline-flex items-center gap-1 font-extrabold text-[#1899D6] hover:underline cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Android APK</span>
-                </button>
               </div>
             </form>
           )}
         </div>
 
-        {/* Right: Interactive Live Preview of Story Card & Mystery Hint Chests */}
         <div className="lg:col-span-5 flex flex-col gap-4">
           <div className="card-duo p-4 sm:p-5 bg-white space-y-4">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-extrabold uppercase tracking-wider text-[#777777]">
                 Story Card Preview
               </span>
+
               <div className="flex items-center gap-1.5">
                 {PREVIEW_THEMES.map((item, idx) => (
                   <button
@@ -289,24 +327,41 @@ export function HomePage({
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-white/90">
                 Unfiltered26 · 2026 Recap
               </p>
+
               <div className="mt-3 bg-white rounded-2xl border-2 border-[#E5E5E5] p-5 text-[#3C3C3C]">
                 <p className="font-display font-black text-lg sm:text-xl leading-snug">
                   {samplePrompt}
                 </p>
               </div>
+
               <p className="mt-3 text-xs font-bold text-white/90">
                 {displayHost}/u/{cleaned || session?.username || 'you'}
               </p>
             </div>
 
-            {/* 3 Mystery Hint Chests Overview */}
             <div className="grid grid-cols-3 gap-2 pt-1">
               {[
-                { label: 'Device', icon: Smartphone, color: 'text-[#58A700]', bg: 'bg-[#EEFAD9]' },
-                { label: 'City & Time', icon: MapPin, color: 'text-[#A560E8]', bg: 'bg-[#F6ECFF]' },
-                { label: 'AI Clue', icon: Sparkles, color: 'text-[#E5A400]', bg: 'bg-[#FFF8DF]' },
+                {
+                  label: 'Device',
+                  icon: Smartphone,
+                  color: 'text-[#58A700]',
+                  bg: 'bg-[#EEFAD9]',
+                },
+                {
+                  label: 'City & Time',
+                  icon: MapPin,
+                  color: 'text-[#A560E8]',
+                  bg: 'bg-[#F6ECFF]',
+                },
+                {
+                  label: 'AI Clue',
+                  icon: Sparkles,
+                  color: 'text-[#E5A400]',
+                  bg: 'bg-[#FFF8DF]',
+                },
               ].map((chest) => {
                 const Icon = chest.icon;
+
                 return (
                   <div
                     key={chest.label}
@@ -324,7 +379,6 @@ export function HomePage({
         </div>
       </section>
 
-      {/* 3-Step Flow */}
       <section className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-5">
         {[
           {
@@ -345,26 +399,34 @@ export function HomePage({
           },
           {
             step: '3',
-            title: 'Unlock 3 clue chests',
-            body: 'Open Device Model, City & Message Streak, and Detective Owl AI clues for free on the Unfiltered26 Android app.',
+            title: 'Discover the clues',
+            body: 'Explore mystery sender clues, including device details, city information, message streaks, and Detective Owl AI insights.',
             color: '#E5A400',
             bg: 'bg-[#FFF8DF]',
             icon: LockOpen,
           },
         ].map((item) => {
           const Icon = item.icon;
+
           return (
-            <div key={item.step} className="card-duo p-6 flex flex-col gap-3">
+            <div
+              key={item.step}
+              className="card-duo p-6 flex flex-col gap-3"
+            >
               <div
                 className={`w-11 h-11 rounded-2xl flex items-center justify-center ${item.bg}`}
                 style={{ color: item.color }}
               >
                 <Icon className="w-5 h-5" strokeWidth={2.6} />
               </div>
+
               <h2 className="font-display font-black text-xl text-[#3C3C3C]">
                 {item.step}. {item.title}
               </h2>
-              <p className="text-sm font-medium text-[#777777] leading-relaxed">{item.body}</p>
+
+              <p className="text-sm font-medium text-[#777777] leading-relaxed">
+                {item.body}
+              </p>
             </div>
           );
         })}
