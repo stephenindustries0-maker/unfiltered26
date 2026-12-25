@@ -1,4 +1,4 @@
-﻿
+
 import 'dotenv/config';
 
 import express, { type Request, type Response } from 'express';
@@ -672,7 +672,7 @@ function checkRateLimit(
 // EXPRESS APPLICATION
 // ============================================================
 
-async function startServer() {
+export async function createApp() {
   if (!IP_HASH_SALT) {
     throw new Error(
       'Missing IP_HASH_SALT. Configure it before starting the server.'
@@ -1190,7 +1190,7 @@ async function startServer() {
       const location = extractLocationHint(req);
 
       const timeStreak =
-        `Sent at ${formatLagosTime(now)} â€¢ ` +
+        `Sent at ${formatLagosTime(now)} • ` +
         `Message #${(priorCount ?? 0) + 1} from this person`;
 
       const messageRow = {
@@ -1674,7 +1674,7 @@ async function startServer() {
   <text x="110" y="250" font-family="Nunito, Arial, sans-serif" font-weight="900" font-size="56" fill="#3C3C3C">${safeUser}</text>
   <text x="110" y="340" font-family="Nunito, Arial, sans-serif" font-weight="700" font-size="40" fill="#58A700">${safePrompt}</text>
   <rect x="110" y="420" width="440" height="86" rx="26" fill="#58CC02" stroke="#58A700" stroke-width="6"/>
-  <text x="330" y="476" font-family="Nunito, Arial, sans-serif" font-weight="800" font-size="32" fill="#FFFFFF" text-anchor="middle">Send anonymously â†’</text>
+  <text x="330" y="476" font-family="Nunito, Arial, sans-serif" font-weight="800" font-size="32" fill="#FFFFFF" text-anchor="middle">Send anonymously →</text>
   <text x="1090" y="476" font-family="Plus Jakarta Sans, Arial, sans-serif" font-weight="700" font-size="26" fill="#777777" text-anchor="end">${safeHost}</text>
 </svg>`;
 
@@ -1707,24 +1707,26 @@ async function startServer() {
     });
   }
 
-  // ==========================================================
-  // START SERVER
-  // ==========================================================
+  return app;
+}
 
+// ============================================================
+// LOCAL DEVELOPMENT SERVER
+// ============================================================
+
+async function startServer() {
+  const app = await createApp();
   const PORT = Number(process.env.PORT) || 3000;
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(
-      `[Unfiltered26] Server running on port ${PORT}`
-    );
-
+    console.log(`[Unfiltered26] Server running on port ${PORT}`);
     console.log('[Unfiltered26] Supabase connected.');
   });
 }
 
-startServer().catch((error) => {
-  console.error('[Unfiltered26] Failed to start server:', error);
-
-  process.exit(1);
-});
-
+if (process.env.VERCEL !== '1') {
+  startServer().catch((error) => {
+    console.error('[Unfiltered26] Failed to start server:', error);
+    process.exit(1);
+  });
+}
