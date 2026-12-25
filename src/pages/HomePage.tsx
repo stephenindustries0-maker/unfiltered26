@@ -1,4 +1,4 @@
-
+﻿
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
@@ -62,11 +62,11 @@ export function HomePage({
       return;
     }
 
-    if (!/^[a-z]{3,20}$/.test(cleaned)) {
+    if (!/^[a-z][a-z0-9_]{2,19}$/.test(cleaned)) {
       setAvailability({
         available: false,
         reason:
-          'Use 3–20 letters only. No numbers, spaces, or special characters.',
+          'Use 3â€“20 letters only. No numbers, spaces, or special characters.',
       });
       return;
     }
@@ -104,7 +104,7 @@ export function HomePage({
   const handleClaim = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!/^[a-z]{3,20}$/.test(cleaned) || !availability?.available) {
+    if (!/^[a-z][a-z0-9_]{2,19}$/.test(cleaned) || !availability?.available) {
       return;
     }
 
@@ -279,7 +279,7 @@ export function HomePage({
                 disabled={
                   !availability?.available ||
                   submitting ||
-                  !/^[a-z]{3,20}$/.test(cleaned)
+                  !/^[a-z][a-z0-9_]{2,19}$/.test(cleaned)
                 }
                 className="btn-duo-green w-full min-h-[52px] py-3.5 px-6 rounded-2xl text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
@@ -325,7 +325,7 @@ export function HomePage({
               className={`rounded-3xl p-6 text-center border-2 border-b-[5px] transition-colors ${activePreviewTheme.bg} ${activePreviewTheme.border}`}
             >
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-white/90">
-                Unfiltered26 · 2026 Recap
+                Unfiltered26 Â· 2026 Recap
               </p>
 
               <div className="mt-3 bg-white rounded-2xl border-2 border-[#E5E5E5] p-5 text-[#3C3C3C]">
@@ -384,7 +384,7 @@ export function HomePage({
           {
             step: '1',
             title: 'Pick a viral prompt',
-            body: 'Swipe through 8 categories — 2026 Recap, Campus, Crush, Brutal Roasts, Secrets, Vibes, Squad Check, and Trends — or write your own.',
+            body: 'Swipe through 8 categories â€” 2026 Recap, Campus, Crush, Brutal Roasts, Secrets, Vibes, Squad Check, and Trends â€” or write your own.',
             color: '#58CC02',
             bg: 'bg-[#EEFAD9]',
             icon: Share2,
@@ -392,7 +392,7 @@ export function HomePage({
           {
             step: '2',
             title: 'Share your 9:16 card',
-            body: 'Download or share a crisp 1080×1920 image card straight to WhatsApp Status, Instagram Stories, and TikTok.',
+            body: 'Download or share a crisp 1080Ã—1920 image card straight to WhatsApp Status, Instagram Stories, and TikTok.',
             color: '#A560E8',
             bg: 'bg-[#F6ECFF]',
             icon: Flame,
@@ -434,3 +434,4 @@ export function HomePage({
     </div>
   );
 }
+

@@ -1,4 +1,4 @@
-
+﻿
 import 'dotenv/config';
 
 import express, { type Request, type Response } from 'express';
@@ -159,7 +159,7 @@ function mapAbuseReport(row: any): AbuseReportRecord {
 // SECURITY AND HELPERS
 // ============================================================
 
-const USERNAME_REGEX = /^[a-z]{3,20}$/;
+const USERNAME_REGEX = /^[a-z][a-z0-9_]{2,19}$/;
 
 function normalizeUsername(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -777,7 +777,7 @@ async function startServer() {
         res.json({
           available: false,
           reason:
-            'Use 3-20 letters only. No numbers, spaces, or special characters.',
+            'Use 3-20 characters. Start with a letter; use letters, numbers, or underscores only.',
         });
 
         return;
@@ -867,7 +867,7 @@ async function startServer() {
       if (!USERNAME_REGEX.test(username)) {
         res.status(400).json({
           error:
-            'Username must contain 3-20 letters only. No numbers, spaces, or special characters.',
+            'Username must be 3-20 characters, start with a letter, and contain only letters, numbers, or underscores.',
         });
 
         return;
@@ -925,7 +925,7 @@ async function startServer() {
         hint_location: 'Unfiltered26 HQ',
 
         hint_time_streak:
-          `Joined at ${formatLagosTime(new Date())} • Message #1`,
+          `Joined at ${formatLagosTime(new Date())} â€¢ Message #1`,
 
         hint_ai_clue: null,
         unlocked_tier: 0,
@@ -1170,7 +1170,7 @@ async function startServer() {
       const location = extractLocationHint(req);
 
       const timeStreak =
-        `Sent at ${formatLagosTime(now)} • ` +
+        `Sent at ${formatLagosTime(now)} â€¢ ` +
         `Message #${(priorCount ?? 0) + 1} from this person`;
 
       const messageRow = {
@@ -1654,7 +1654,7 @@ async function startServer() {
   <text x="110" y="250" font-family="Nunito, Arial, sans-serif" font-weight="900" font-size="56" fill="#3C3C3C">${safeUser}</text>
   <text x="110" y="340" font-family="Nunito, Arial, sans-serif" font-weight="700" font-size="40" fill="#58A700">${safePrompt}</text>
   <rect x="110" y="420" width="440" height="86" rx="26" fill="#58CC02" stroke="#58A700" stroke-width="6"/>
-  <text x="330" y="476" font-family="Nunito, Arial, sans-serif" font-weight="800" font-size="32" fill="#FFFFFF" text-anchor="middle">Send anonymously →</text>
+  <text x="330" y="476" font-family="Nunito, Arial, sans-serif" font-weight="800" font-size="32" fill="#FFFFFF" text-anchor="middle">Send anonymously â†’</text>
   <text x="1090" y="476" font-family="Plus Jakarta Sans, Arial, sans-serif" font-weight="700" font-size="26" fill="#777777" text-anchor="end">${safeHost}</text>
 </svg>`;
 
@@ -1707,3 +1707,4 @@ startServer().catch((error) => {
 
   process.exit(1);
 });
+
