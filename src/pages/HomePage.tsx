@@ -1,4 +1,4 @@
-﻿
+
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
@@ -40,73 +40,19 @@ export function HomePage({
   onToast,
 }: HomePageProps) {
   const [username, setUsername] = useState('');
-  const [checking, setChecking] = useState(false);
-  const [availability, setAvailability] = useState<{
-    available: boolean;
-    reason: string;
-  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [previewThemeIdx, setPreviewThemeIdx] = useState(0);
 
-  const cleaned = username.trim().toLowerCase().replace(/^@+/, '');
+  const cleaned = username.trim();
   const displayHost = getSiteDisplayHost(siteUrl);
   const activePreviewTheme = PREVIEW_THEMES[previewThemeIdx];
   const samplePrompt = PROMPT_CATEGORIES[0].prompts[1];
 
-  useEffect(() => {
-    setSubmitError('');
-
-    if (!cleaned) {
-      setAvailability(null);
-      return;
-    }
-
-    if (!/^[a-z][a-z0-9_]{2,19}$/.test(cleaned)) {
-      setAvailability({
-        available: false,
-        reason:
-          '',
-      });
-      return;
-    }
-
-    const controller = new AbortController();
-
-    const timer = window.setTimeout(async () => {
-      setChecking(true);
-
-      try {
-        const res = await fetch(
-          `/api/check-username?username=${encodeURIComponent(cleaned)}`,
-          { signal: controller.signal }
-        );
-
-        const data = await res.json();
-
-        setAvailability({
-          available: Boolean(data.available),
-          reason: data.reason || '',
-        });
-      } catch {
-        // Ignore aborted requests.
-      } finally {
-        setChecking(false);
-      }
-    }, 280);
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [cleaned]);
-
   const handleClaim = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!/^[a-z][a-z0-9_]{2,19}$/.test(cleaned) || !availability?.available) {
-      return;
-    }
+    if (!cleaned || cleaned.length > 40) return;
 
     setSubmitting(true);
     setSubmitError('');
@@ -115,7 +61,7 @@ export function HomePage({
       const res = await fetch('/api/claim-username', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: cleaned }),
+        body: JSON.stringify({ displayName: cleaned }),
       });
 
       const data = await res.json();
@@ -129,6 +75,7 @@ export function HomePage({
 
       const nextSession: StoredSession = {
         username: data.username,
+        displayName: data.display_name || cleaned,
         secretToken: data.secret_token,
         streakCount: data.user?.streakCount ?? 1,
       };
@@ -139,7 +86,7 @@ export function HomePage({
 
       onToast(
         'success',
-        `Claimed @${data.username}! Share your first story card.`
+        `Welcome, ${data.display_name || cleaned}! Your link is ready.`
       );
       onNavigate('/dashboard');
     } catch {
@@ -182,7 +129,7 @@ export function HomePage({
                     Active inbox handle
                   </p>
                   <p className="font-display font-black text-2xl text-[#3C3C3C] truncate">
-                    @{session.username}
+                    @{session.displayName || session.username}
                   </p>
                 </div>
 
@@ -223,50 +170,23 @@ export function HomePage({
                 htmlFor="claim-username"
                 className="font-display font-extrabold text-sm text-[#3C3C3C]"
               >
-                Choose your unique link handle
+                Choose your display name
               </label>
 
-              <div className="flex items-center rounded-2xl border-2 border-[#E5E5E5] bg-[#F7F7F7] px-3 sm:px-4 min-h-[52px] focus-within:border-[#58CC02] focus-within:bg-white transition-colors overflow-hidden">
-                <span className="font-bold text-[#777777] text-xs sm:text-sm select-none whitespace-nowrap shrink-0">
-                  {displayHost}/u/
-                </span>
+              <input
+                id="claim-username"
+                type="text"
+                autoComplete="nickname"
+                maxLength={40}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Enter any name you like"
+                className="w-full rounded-2xl border-2 border-[#E5E5E5] bg-[#F7F7F7] px-4 py-3 font-display font-bold text-base text-[#3C3C3C] placeholder:text-[#B0B0B0] focus:outline-none focus:border-[#58CC02] focus:bg-white"
+              />
 
-                <input
-                  id="claim-username"
-                  type="text"
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={20}
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="yourname"
-                  className="w-full min-w-0 bg-transparent font-display font-extrabold text-base text-[#3C3C3C] placeholder:text-[#B0B0B0] focus:outline-none py-2.5"
-                />
-
-                {checking && (
-                  <Loader2 className="w-4 h-4 text-[#777777] animate-spin shrink-0 ml-2" />
-                )}
-
-                {!checking && availability?.available && (
-                  <CheckCircle2 className="w-5 h-5 text-[#58CC02] shrink-0 ml-2" />
-                )}
-
-                {!checking && availability && !availability.available && (
-                  <XCircle className="w-5 h-5 text-[#FF4B4B] shrink-0 ml-2" />
-                )}
-              </div>
-
-              {availability && (
-                <p
-                  className={`text-xs font-bold -mt-2 ${
-                    availability.available
-                      ? 'text-[#58A700]'
-                      : 'text-[#D33131]'
-                  }`}
-                >
-                  {availability.reason}
-                </p>
-              )}
+              <p className="text-xs font-semibold text-[#777777] -mt-2">
+                Choose any name. Your unique personal link will be generated automatically.
+              </p>
 
               {submitError && (
                 <p className="text-xs font-bold text-[#D33131] bg-[#FFF1F1] border-2 border-[#FFCCCC] rounded-xl px-3 py-2">
@@ -276,15 +196,11 @@ export function HomePage({
 
               <button
                 type="submit"
-                disabled={
-                  !availability?.available ||
-                  submitting ||
-                  !/^[a-z][a-z0-9_]{2,19}$/.test(cleaned)
-                }
+                disabled={!cleaned || cleaned.length > 40 || submitting}
                 className="btn-duo-green w-full min-h-[52px] py-3.5 px-6 rounded-2xl text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <span>
-                  {submitting ? 'Claiming Link...' : 'CLAIM MY 2026 LINK'}
+                  {submitting ? 'Creating Account...' : 'CREATE MY 2026 INBOX'}
                 </span>
                 <ArrowRight className="w-5 h-5" strokeWidth={3} />
               </button>
@@ -325,7 +241,7 @@ export function HomePage({
               className={`rounded-3xl p-6 text-center border-2 border-b-[5px] transition-colors ${activePreviewTheme.bg} ${activePreviewTheme.border}`}
             >
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-white/90">
-                Unfiltered26 Â· 2026 Recap
+                Unfiltered26 · 2026 Recap
               </p>
 
               <div className="mt-3 bg-white rounded-2xl border-2 border-[#E5E5E5] p-5 text-[#3C3C3C]">
@@ -384,7 +300,7 @@ export function HomePage({
           {
             step: '1',
             title: 'Pick a viral prompt',
-            body: 'Swipe through 8 categories â€” 2026 Recap, Campus, Crush, Brutal Roasts, Secrets, Vibes, Squad Check, and Trends â€” or write your own.',
+            body: 'Swipe through 8 categories — 2026 Recap, Campus, Crush, Brutal Roasts, Secrets, Vibes, Squad Check, and Trends — or write your own.',
             color: '#58CC02',
             bg: 'bg-[#EEFAD9]',
             icon: Share2,
@@ -392,7 +308,7 @@ export function HomePage({
           {
             step: '2',
             title: 'Share your 9:16 card',
-            body: 'Download or share a crisp 1080Ã—1920 image card straight to WhatsApp Status, Instagram Stories, and TikTok.',
+            body: 'Download or share a crisp 1080×1920 image card straight to WhatsApp Status, Instagram Stories, and TikTok.',
             color: '#A560E8',
             bg: 'bg-[#F6ECFF]',
             icon: Flame,

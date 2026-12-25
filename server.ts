@@ -60,6 +60,7 @@ function getSupabase(res: Response): SupabaseClient | null {
 interface UserRecord {
   id: string;
   username: string;
+  displayName: string;
   tokenHash: string;
   streakCount: number;
   lastActiveDate: string;
@@ -108,6 +109,7 @@ function mapUser(row: any): UserRecord {
   return {
     id: row.id,
     username: row.username,
+    displayName: row.display_name || row.username,
     tokenHash: row.token_hash,
     streakCount: Number(row.streak_count ?? 0),
     lastActiveDate: row.last_active_date || '',
@@ -159,7 +161,7 @@ function mapAbuseReport(row: any): AbuseReportRecord {
 // SECURITY AND HELPERS
 // ============================================================
 
-const USERNAME_REGEX = /^[a-z][a-z0-9_]{2,19}$/;
+const USERNAME_REGEX = /^[a-z][a-z0-9_-]{2,23}$/;
 
 function normalizeUsername(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -367,6 +369,7 @@ function serializeUser(user: UserRecord) {
 
   return {
     username: user.username,
+    displayName: user.displayName,
     streakCount: user.streakCount,
     lastActiveDate: user.lastActiveDate,
     createdAt: user.createdAt,
@@ -862,53 +865,75 @@ async function startServer() {
 
   app.post('/api/claim-username', async (req, res) => {
     try {
-      const username = normalizeUsername(req.body?.username);
+      const displayName =
+        typeof req.body?.displayName === 'string'
+          ? req.body.displayName.trim()
+          : '';
 
-      if (!USERNAME_REGEX.test(username)) {
+      if (!displayName || displayName.length > 40) {
         res.status(400).json({
-          error:
-            'Username must be 3-20 characters, start with a letter, and contain only letters, numbers, or underscores.',
+          error: 'Please enter a display name between 1 and 40 characters.',
         });
-
         return;
+      }
+
+      // Create a URL-safe base from the chosen display name.
+      let baseHandle = displayName
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 14)
+        .replace(/-+$/g, '');
+
+      if (!baseHandle) baseHandle = 'user';
+      if (!/^[a-z]/.test(baseHandle)) {
+        baseHandle = `user-${baseHandle}`.slice(0, 14).replace(/-+$/g, '');
       }
 
       const secretToken = crypto.randomUUID();
       const nowIso = new Date().toISOString();
 
-      const userRow = {
-        id: crypto.randomUUID(),
-        username,
-        token_hash: hashValue(secretToken),
-        streak_count: 1,
-        last_active_date: todayDateString(),
-        created_at: nowIso,
-      };
+      let insertedUser: any = null;
+      let userError: any = null;
+      let username = '';
 
-      // The UNIQUE constraint on users.username protects
-      // against simultaneous duplicate username claims.
-      const { data: insertedUser, error: userError } =
-        await supabase!
+      // The database unique constraint remains the final protection
+      // against two accounts receiving the same generated link.
+      for (let attempt = 0; attempt < 10; attempt++) {
+        username = `${baseHandle}-${crypto.randomBytes(3).toString('hex')}`;
+
+        const userRow = {
+          id: crypto.randomUUID(),
+          username,
+          display_name: displayName,
+          token_hash: hashValue(secretToken),
+          streak_count: 1,
+          last_active_date: todayDateString(),
+          created_at: nowIso,
+        };
+
+        const result = await supabase!
           .from('users')
           .insert(userRow)
           .select('*')
           .single();
 
-      if (userError) {
-        if (userError.code === '23505') {
-          res.status(409).json({
-            error: `@${username} is already taken! Pick another handle.`,
-          });
+        insertedUser = result.data;
+        userError = result.error;
 
-          return;
-        }
+        if (!userError) break;
 
+        if (userError.code !== '23505') break;
+      }
+
+      if (userError || !insertedUser) {
         console.error('[Claim] User insert failed:', userError);
 
         res.status(500).json({
-          error: 'Unable to claim username. Please try again.',
+          error: 'Unable to create your account. Please try again.',
         });
-
         return;
       }
 
@@ -918,14 +943,15 @@ async function startServer() {
         prompt_used: 'Welcome to Unfiltered26!',
 
         content:
-          `Yo @${username}! Your 2026 anonymous inbox is live. ` +
+          `Yo ${displayName}! Your 2026 anonymous inbox is live. ` +
+          `Your personal link is @${username}. ` +
           'Share your 9:16 story card on WhatsApp Status, Instagram Stories, or TikTok to receive real confessions.',
 
         hint_device: 'Unfiltered26 Cloud Bot',
         hint_location: 'Unfiltered26 HQ',
 
         hint_time_streak:
-          `Joined at ${formatLagosTime(new Date())} â€¢ Message #1`,
+          `Joined at ${formatLagosTime(new Date())} ? Message #1`,
 
         hint_ai_clue: null,
         unlocked_tier: 0,
@@ -940,22 +966,16 @@ async function startServer() {
         .insert(welcomeMessage);
 
       if (messageError) {
-        console.error(
-          '[Claim] Welcome message insert failed:',
-          messageError
-        );
+        console.error('[Claim] Welcome message insert failed:', messageError);
 
-        // Roll back the account if the welcome message fails.
         await supabase!
           .from('users')
           .delete()
           .eq('id', insertedUser.id);
 
         res.status(500).json({
-          error:
-            'Your username could not be fully initialized. Please try again.',
+          error: 'Your account could not be fully initialized. Please try again.',
         });
-
         return;
       }
 
@@ -963,6 +983,7 @@ async function startServer() {
 
       res.status(201).json({
         username: user.username,
+        display_name: user.displayName,
         secret_token: secretToken,
         user: serializeUser(user),
       });
@@ -970,12 +991,11 @@ async function startServer() {
       console.error('[Claim] Unexpected error:', error);
 
       res.status(500).json({
-        error: 'Unable to claim username. Please try again.',
+        error: 'Unable to create your account. Please try again.',
       });
     }
   });
 
-  // ==========================================================
   // INBOX
   // ==========================================================
 

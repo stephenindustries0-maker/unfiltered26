@@ -5,6 +5,7 @@ const LAST_SENT_KEY = 'unfiltered26_last_sent_user';
 
 export interface StoredSession {
   username: string;
+  displayName?: string;
   secretToken: string;
   streakCount?: number;
 }
@@ -17,6 +18,7 @@ export function getStoredSession(): StoredSession | null {
     if (typeof parsed.username === 'string' && typeof parsed.secretToken === 'string') {
       return {
         username: parsed.username,
+        displayName: typeof parsed.displayName === 'string' ? parsed.displayName : parsed.username,
         secretToken: parsed.secretToken,
         streakCount: typeof parsed.streakCount === 'number' ? parsed.streakCount : 1,
       };

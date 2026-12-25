@@ -170,7 +170,7 @@ export function InboxPage({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-display font-black text-3xl text-[#3C3C3C]">
-            @{session.username}&apos;s Inbox
+            @{session.displayName || session.username}&apos;s Inbox
           </h1>
 
           <p className="text-xs font-semibold text-[#777777] mt-0.5 tabular-nums">
