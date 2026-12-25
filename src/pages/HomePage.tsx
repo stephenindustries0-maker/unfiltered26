@@ -66,7 +66,7 @@ export function HomePage({
       setAvailability({
         available: false,
         reason:
-          'Use 3-20 characters. Start with a letter; use letters, numbers, or underscores only.',
+          '',
       });
       return;
     }
@@ -434,5 +434,6 @@ export function HomePage({
     </div>
   );
 }
+
 
 
