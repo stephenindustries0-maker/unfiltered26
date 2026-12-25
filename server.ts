@@ -1,18 +1,62 @@
 
 import 'dotenv/config';
+
 import express, { type Request, type Response } from 'express';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { GoogleGenAI } from '@google/genai';
+
 import {
   getSiteDisplayHost,
   normalizeSiteUrl,
   validateServerEnv,
 } from './lib/env.ts';
 
-// ---------- Types ----------
+// ============================================================
+// SUPABASE CONNECTION
+// ============================================================
+
+const SUPABASE_URL = (
+  process.env.SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  ''
+).trim();
+
+const SUPABASE_SECRET_KEY = (
+  process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+).trim();
+
+const IP_HASH_SALT = (process.env.IP_HASH_SALT || '').trim();
+
+const supabase: SupabaseClient | null =
+  SUPABASE_URL && SUPABASE_SECRET_KEY
+    ? createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+          detectSessionInUrl: false,
+        },
+      })
+    : null;
+
+function getSupabase(res: Response): SupabaseClient | null {
+  if (!supabase) {
+    res.status(503).json({
+      error: 'Database connection is not configured. Check Supabase environment variables.',
+    });
+
+    return null;
+  }
+
+  return supabase;
+}
+
+// ============================================================
+// TYPES
+// ============================================================
+
 interface UserRecord {
   id: string;
   username: string;
@@ -56,144 +100,81 @@ interface AbuseReportRecord {
   createdAt: string;
 }
 
-interface DatabaseShape {
-  meta: {
-    salt: string;
+// ============================================================
+// DATABASE ROW MAPPERS
+// ============================================================
+
+function mapUser(row: any): UserRecord {
+  return {
+    id: row.id,
+    username: row.username,
+    tokenHash: row.token_hash,
+    streakCount: Number(row.streak_count ?? 0),
+    lastActiveDate: row.last_active_date || '',
+    createdAt: row.created_at,
   };
-  users: UserRecord[];
-  messages: MessageRecord[];
-  blockedSenders: BlockedSenderRecord[];
-  abuseReports: AbuseReportRecord[];
 }
 
-// ---------- Persistent Store ----------
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_PATH = path.resolve(DATA_DIR, 'runtime-db.json');
-
-function ensureDir(dir: string) {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-}
-
-function loadDb(): DatabaseShape {
-  ensureDir(DATA_DIR);
-
-  if (fs.existsSync(DB_PATH)) {
-    try {
-      const parsed = JSON.parse(
-        fs.readFileSync(DB_PATH, 'utf8')
-      ) as Partial<DatabaseShape>;
-
-      return {
-        meta: {
-          salt: parsed.meta?.salt || crypto.randomBytes(24).toString('hex'),
-        },
-        users: Array.isArray(parsed.users) ? parsed.users : [],
-        messages: Array.isArray(parsed.messages) ? parsed.messages : [],
-        blockedSenders: Array.isArray(parsed.blockedSenders)
-          ? parsed.blockedSenders
-          : [],
-        abuseReports: Array.isArray(parsed.abuseReports)
-          ? parsed.abuseReports
-          : [],
-      };
-    } catch {
-      // Recover cleanly with empty state if JSON cannot be parsed
-    }
-  }
-
-  const initial: DatabaseShape = {
-    meta: { salt: crypto.randomBytes(24).toString('hex') },
-    users: [],
-    messages: [],
-    blockedSenders: [],
-    abuseReports: [],
+function mapMessage(row: any): MessageRecord {
+  return {
+    id: row.id,
+    recipientUsername: row.recipient_username,
+    promptUsed: row.prompt_used || '',
+    content: row.content,
+    hintDevice: row.hint_device || '',
+    hintLocation: row.hint_location || '',
+    hintTimeStreak: row.hint_time_streak || '',
+    hintAiClue: row.hint_ai_clue || null,
+    unlockedTier: Number(row.unlocked_tier ?? 0),
+    senderIpHash: row.sender_ip_hash || '',
+    isBlocked: Boolean(row.is_blocked),
+    isSystemBot: Boolean(row.is_system_bot),
+    createdAt: row.created_at,
   };
-
-  saveDb(initial);
-  return initial;
 }
 
-function saveDb(next: DatabaseShape) {
-  ensureDir(DATA_DIR);
-
-  const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2), 'utf8');
-  fs.renameSync(tmpPath, DB_PATH);
+function mapBlockedSender(row: any): BlockedSenderRecord {
+  return {
+    id: row.id,
+    recipientUsername: row.recipient_username,
+    senderIpHash: row.sender_ip_hash,
+    createdAt: row.created_at,
+  };
 }
 
-const db: DatabaseShape = loadDb();
-
-// Sliding-window rate limiters
-const sendRateLimitMap = new Map<string, number[]>();
-const reportRateLimitMap = new Map<string, number[]>();
-
-// ---------- Public Config Helper ----------
-function getPublicSiteUrl(): string {
-  return normalizeSiteUrl(
-    process.env.NEXT_PUBLIC_SITE_URL ||
-      process.env.VITE_SITE_URL ||
-      process.env.APP_URL
-  );
+function mapAbuseReport(row: any): AbuseReportRecord {
+  return {
+    id: row.id,
+    targetUsername: row.target_username,
+    messageId: row.message_id || null,
+    reason: row.reason,
+    details: row.details || null,
+    reporterIpHash: row.reporter_ip_hash || '',
+    status: row.status,
+    createdAt: row.created_at,
+  };
 }
 
-function getApkUrl(): string {
-  const raw = (
-    process.env.NEXT_PUBLIC_APK_URL ||
-    process.env.VITE_APK_URL ||
-    ''
-  ).trim();
+// ============================================================
+// SECURITY AND HELPERS
+// ============================================================
 
-  if (!raw) return '';
-
-  try {
-    const parsed = new URL(raw);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
-      ? raw
-      : '';
-  } catch {
-    return '';
-  }
-}
-
-function getValidScriptUrl(raw?: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' ? trimmed : '';
-  } catch {
-    return '';
-  }
-}
-
-function isAiConfigured(): boolean {
-  const hasOpenAiCompat = Boolean((process.env.AI_API_KEY || '').trim());
-  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
-
-  const hasGemini = Boolean(
-    geminiKey && geminiKey !== 'MY_GEMINI_API_KEY'
-  );
-
-  return hasOpenAiCompat || hasGemini;
-}
-
-// ---------- Security & Helpers ----------
 const USERNAME_REGEX = /^[a-z]{3,20}$/;
 
 function normalizeUsername(raw: unknown): string {
   if (typeof raw !== 'string') return '';
+
   return raw.trim().toLowerCase().replace(/^@+/, '');
 }
 
 function hashValue(value: string): string {
-  const salt = process.env.IP_HASH_SALT || db.meta.salt;
+  if (!IP_HASH_SALT) {
+    throw new Error('IP_HASH_SALT is not configured.');
+  }
 
   return crypto
     .createHash('sha256')
-    .update(`${salt}:${value}`)
+    .update(`${IP_HASH_SALT}:${value}`)
     .digest('hex');
 }
 
@@ -216,11 +197,12 @@ function getBearerToken(req: Request): string {
   return '';
 }
 
-function requireAuthenticatedUser(
+async function requireAuthenticatedUser(
   req: Request,
   res: Response,
-  usernameRaw: unknown
-): UserRecord | null {
+  usernameRaw: unknown,
+  client: SupabaseClient
+): Promise<UserRecord | null> {
   const username = normalizeUsername(usernameRaw);
   const token = getBearerToken(req);
 
@@ -228,22 +210,42 @@ function requireAuthenticatedUser(
     res.status(401).json({
       error: 'Missing valid username or ownership token.',
     });
+
     return null;
   }
 
-  const user = db.users.find((u) => u.username === username);
+  const { data, error } = await client
+    .from('users')
+    .select('*')
+    .eq('username', username)
+    .maybeSingle();
 
-  if (!user) {
-    res.status(404).json({ error: 'Username not found.' });
+  if (error) {
+    console.error('[Auth] Database lookup failed:', error.message);
+
+    res.status(500).json({
+      error: 'Unable to verify account. Please try again.',
+    });
+
     return null;
   }
 
+  if (!data) {
+    res.status(404).json({
+      error: 'Username not found.',
+    });
+
+    return null;
+  }
+
+  const user = mapUser(data);
   const candidateHash = hashValue(token);
 
   if (!timingSafeEqualStr(user.tokenHash, candidateHash)) {
     res.status(403).json({
       error: 'Ownership token does not match this username.',
     });
+
     return null;
   }
 
@@ -294,10 +296,15 @@ function extractLocationHint(req: Request): string {
   const rawCountry =
     req.headers['x-vercel-ip-country'] || req.headers['cf-ipcountry'];
 
-  const city =
-    typeof rawCity === 'string'
-      ? decodeURIComponent(rawCity).trim()
-      : '';
+  let city = '';
+
+  if (typeof rawCity === 'string') {
+    try {
+      city = decodeURIComponent(rawCity).trim();
+    } catch {
+      city = rawCity.trim();
+    }
+  }
 
   const country =
     typeof rawCountry === 'string'
@@ -328,12 +335,21 @@ function formatLagosTime(date: Date): string {
 }
 
 function todayDateString(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Lagos',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 }
 
 function daysBetweenDates(dateStr: string, refStr: string): number {
+  if (!dateStr || !refStr) return 0;
+
   const d1 = new Date(`${dateStr}T00:00:00Z`).getTime();
   const d2 = new Date(`${refStr}T00:00:00Z`).getTime();
+
+  if (!Number.isFinite(d1) || !Number.isFinite(d2)) return 0;
 
   return Math.max(
     0,
@@ -343,7 +359,11 @@ function daysBetweenDates(dateStr: string, refStr: string): number {
 
 function serializeUser(user: UserRecord) {
   const today = todayDateString();
-  const daysSinceActive = daysBetweenDates(user.lastActiveDate, today);
+
+  const daysSinceActive = daysBetweenDates(
+    user.lastActiveDate,
+    today
+  );
 
   return {
     username: user.username,
@@ -371,7 +391,66 @@ function serializeMessageForOwner(msg: MessageRecord) {
   };
 }
 
-// ---------- Content Safety Filter ----------
+function getPublicSiteUrl(): string {
+  return normalizeSiteUrl(
+    process.env.NEXT_PUBLIC_SITE_URL ||
+      process.env.VITE_SITE_URL ||
+      process.env.APP_URL
+  );
+}
+
+function getApkUrl(): string {
+  const raw = (
+    process.env.NEXT_PUBLIC_APK_URL ||
+    process.env.VITE_APK_URL ||
+    ''
+  ).trim();
+
+  if (!raw) return '';
+
+  try {
+    const parsed = new URL(raw);
+
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+      ? raw
+      : '';
+  } catch {
+    return '';
+  }
+}
+
+function getValidScriptUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+
+  if (!trimmed) return '';
+
+  try {
+    const parsed = new URL(trimmed);
+
+    return parsed.protocol === 'https:' ? trimmed : '';
+  } catch {
+    return '';
+  }
+}
+
+function isAiConfigured(): boolean {
+  const hasOpenAiCompat = Boolean(
+    (process.env.AI_API_KEY || '').trim()
+  );
+
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+
+  const hasGemini = Boolean(
+    geminiKey && geminiKey !== 'MY_GEMINI_API_KEY'
+  );
+
+  return hasOpenAiCompat || hasGemini;
+}
+
+// ============================================================
+// CONTENT SAFETY
+// ============================================================
+
 const SELF_HARM_PATTERNS = [
   /\bkill myself\b/i,
   /\bend my life\b/i,
@@ -390,18 +469,20 @@ const SEVERE_ABUSE_WORDS = [
 
 function checkMessageSafety(
   text: string
-): { ok: true } | {
-  ok: false;
-  code: 'self_harm' | 'abuse';
-  message: string;
-} {
+):
+  | { ok: true }
+  | {
+      ok: false;
+      code: 'self_harm' | 'abuse';
+      message: string;
+    } {
   for (const re of SELF_HARM_PATTERNS) {
     if (re.test(text)) {
       return {
         ok: false,
         code: 'self_harm',
         message:
-          'If you or someone you know is struggling, please reach out to a trusted friend or crisis helpline (988 in US/Canada, 116 123 in UK, or local emergency services).',
+          'If you or someone you know is struggling, please reach out to a trusted person or local emergency services.',
       };
     }
   }
@@ -422,14 +503,9 @@ function checkMessageSafety(
   return { ok: true };
 }
 
-function escapeXml(str: string): string {
-  return str
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;');
-}
+// ============================================================
+// AI DETECTIVE
+// ============================================================
 
 function isAllowedExternalAiUrl(rawUrl: string): boolean {
   try {
@@ -470,20 +546,25 @@ async function generateAiDetectiveClue(
     `Device: ${msg.hintDevice}\n` +
     `Timing: ${msg.hintTimeStreak}`;
 
-  // 1. Primary swappable OpenAI-compatible engine
+  // Primary AI provider: Groq / OpenAI-compatible API.
   const aiBaseUrl = (
     process.env.AI_BASE_URL ||
     'https://api.groq.com/openai/v1'
   ).replace(/\/+$/, '');
 
   const aiApiKey = (process.env.AI_API_KEY || '').trim();
+
   const aiModel = (
     process.env.AI_MODEL || 'llama-3.1-8b-instant'
   ).trim();
 
   if (aiApiKey && isAllowedExternalAiUrl(aiBaseUrl)) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 9000);
+
+    const timeout = setTimeout(
+      () => controller.abort(),
+      9000
+    );
 
     try {
       const response = await fetch(
@@ -518,30 +599,48 @@ async function generateAiDetectiveClue(
           data.choices?.[0]?.message?.content?.trim();
 
         if (content) return content;
+      } else {
+        console.error(
+          '[AI] Primary provider returned:',
+          response.status
+        );
       }
+    } catch (error) {
+      console.error('[AI] Primary provider failed:', error);
     } finally {
       clearTimeout(timeout);
     }
   }
 
-  // 2. Server-side Gemini fallback
+  // Secondary AI provider: Gemini.
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
 
   if (geminiKey && geminiKey !== 'MY_GEMINI_API_KEY') {
-    const ai = new GoogleGenAI({ apiKey: geminiKey });
+    try {
+      const ai = new GoogleGenAI({ apiKey: geminiKey });
 
-    const res = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: `${systemPrompt}\n\n${userPrompt}`,
-    });
+      const result = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: `${systemPrompt}\n\n${userPrompt}`,
+      });
 
-    const text = res.text?.trim();
+      const text = result.text?.trim();
 
-    if (text) return text;
+      if (text) return text;
+    } catch (error) {
+      console.error('[AI] Gemini fallback failed:', error);
+    }
   }
 
   return null;
 }
+
+// ============================================================
+// RATE LIMITING
+// ============================================================
+
+const sendRateLimitMap = new Map<string, number[]>();
+const reportRateLimitMap = new Map<string, number[]>();
 
 function checkRateLimit(
   map: Map<string, number[]>,
@@ -552,7 +651,7 @@ function checkRateLimit(
   const windowStart = now - 60_000;
 
   const existing = (map.get(key) || []).filter(
-    (ts) => ts > windowStart
+    (timestamp) => timestamp > windowStart
   );
 
   if (existing.length >= maxPerMin) {
@@ -566,631 +665,967 @@ function checkRateLimit(
   return true;
 }
 
-// ---------- Express App ----------
+// ============================================================
+// EXPRESS APPLICATION
+// ============================================================
+
 async function startServer() {
+  if (!IP_HASH_SALT) {
+    throw new Error(
+      'Missing IP_HASH_SALT. Configure it before starting the server.'
+    );
+  }
+
+  if (!supabase) {
+    throw new Error(
+      'Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.'
+    );
+  }
+
   const app = express();
 
   app.set('trust proxy', 1);
+
   app.use(express.json({ limit: '64kb' }));
 
   const envReport = validateServerEnv(process.env);
 
   if (!envReport.isComplete) {
     console.info(
-      `[Unfiltered26] Optional production env keys not set in this environment: ${envReport.missing.join(', ')}`
+      `[Unfiltered26] Optional production env keys not set: ${envReport.missing.join(', ')}`
     );
   }
 
-  // Public runtime configuration
+  // ==========================================================
+  // PUBLIC CONFIG
+  // ==========================================================
+
   app.get('/api/config', (_req, res) => {
     res.json({
       siteUrl: getPublicSiteUrl(),
       apkUrl: getApkUrl(),
+
       adTopScriptUrl: getValidScriptUrl(
         process.env.NEXT_PUBLIC_AD_TOP_SCRIPT_URL ||
           process.env.VITE_AD_TOP_SCRIPT_URL
       ),
+
       adBoxScriptUrl: getValidScriptUrl(
         process.env.NEXT_PUBLIC_AD_BOX_SCRIPT_URL ||
           process.env.VITE_AD_BOX_SCRIPT_URL
       ),
+
       aiConfigured: isAiConfigured(),
+
       apkRewardRequired: Boolean(
         (process.env.APK_REWARD_SECRET || '').trim()
       ),
+
       envReady: envReport.isComplete,
     });
   });
 
-  // Health check
-  app.get('/api/health', (_req, res) => {
-    res.json({
-      ok: true,
-      service: 'unfiltered26',
-      users: db.users.length,
-      aiConfigured: isAiConfigured(),
-      envReady: envReport.isComplete,
-    });
-  });
-
-  // Username availability check
-  app.get('/api/check-username', (req, res) => {
-    const username = normalizeUsername(req.query.username);
-
-    if (!username) {
-      res.json({
-        available: false,
-        reason: 'Enter a username (3-20 letters).',
-      });
-      return;
-    }
-
-    if (!USERNAME_REGEX.test(username)) {
-      res.json({
-        available: false,
-        reason:
-          'Use 3-20 letters only. No numbers, spaces, or special characters.',
-      });
-      return;
-    }
-
-    const taken = db.users.some(
-      (u) => u.username === username
-    );
-
-    res.json({
-      available: !taken,
-      username,
-      reason: taken
-        ? 'Already claimed! Try another username.'
-        : 'Available! Claim it now.',
-    });
-  });
-
-  // Public profile lookup
-  app.get('/api/user', (req, res) => {
-    const username = normalizeUsername(req.query.username);
-
-    if (!USERNAME_REGEX.test(username)) {
-      res.status(400).json({
-        error: 'Invalid username format.',
-      });
-      return;
-    }
-
-    const user = db.users.find(
-      (u) => u.username === username
-    );
-
-    if (!user) {
-      res.status(404).json({
-        error: 'This Unfiltered26 link has not been claimed yet.',
-      });
-      return;
-    }
-
-    res.json({
-      username: user.username,
-      streakCount: user.streakCount,
-      createdAt: user.createdAt,
-    });
-  });
-
-  // Claim username
-  app.post('/api/claim-username', (req, res) => {
-    const username = normalizeUsername(req.body?.username);
-
-    if (!USERNAME_REGEX.test(username)) {
-      res.status(400).json({
-        error:
-          'Username must contain 3-20 letters only. No numbers, spaces, or special characters.',
-      });
-      return;
-    }
-
-    if (db.users.some((u) => u.username === username)) {
-      res.status(409).json({
-        error: `@${username} is already taken! Pick another handle.`,
-      });
-      return;
-    }
-
-    const secretToken = crypto.randomUUID();
-    const today = todayDateString();
-    const nowIso = new Date().toISOString();
-
-    const user: UserRecord = {
-      id: crypto.randomUUID(),
-      username,
-      tokenHash: hashValue(secretToken),
-      streakCount: 1,
-      lastActiveDate: today,
-      createdAt: nowIso,
-    };
-
-    const welcomeMsg: MessageRecord = {
-      id: crypto.randomUUID(),
-      recipientUsername: username,
-      promptUsed: 'Welcome to Unfiltered26!',
-      content:
-        `Yo @${username}! Your 2026 anonymous inbox is live. ` +
-        'Share your 9:16 story card on WhatsApp Status, Instagram Stories, or TikTok to receive real confessions.',
-      hintDevice: 'Unfiltered26 Cloud Bot',
-      hintLocation: 'Unfiltered26 HQ',
-      hintTimeStreak:
-        `Joined at ${formatLagosTime(new Date())} • Message #1`,
-      hintAiClue: null,
-      unlockedTier: 0,
-      senderIpHash: 'system_bot',
-      isBlocked: false,
-      isSystemBot: true,
-      createdAt: nowIso,
-    };
-
-    db.users.push(user);
-    db.messages.push(welcomeMsg);
-
-    saveDb(db);
-
-    res.status(201).json({
-      username: user.username,
-      secret_token: secretToken,
-      user: serializeUser(user),
-    });
-  });
-
-  // Inbox
-  app.get('/api/inbox', (req, res) => {
-    const user = requireAuthenticatedUser(
-      req,
-      res,
-      req.query.username
-    );
-
-    if (!user) return;
-
-    const today = todayDateString();
-    const daysSince = daysBetweenDates(
-      user.lastActiveDate,
-      today
-    );
-
-    if (daysSince === 1) {
-      user.streakCount += 1;
-      user.lastActiveDate = today;
-      saveDb(db);
-    }
-
-    const userMessages = db.messages
-      .filter(
-        (m) =>
-          m.recipientUsername === user.username &&
-          !m.isBlocked
-      )
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() -
-          new Date(a.createdAt).getTime()
-      );
-
-    const blockedCount = db.blockedSenders.filter(
-      (b) => b.recipientUsername === user.username
-    ).length;
-
-    res.json({
-      user: serializeUser(user),
-      messages: userMessages.map(serializeMessageForOwner),
-      blockedCount,
-      totalReceived: userMessages.length,
-      aiConfigured: isAiConfigured(),
-      apkRewardRequired: Boolean(
-        (process.env.APK_REWARD_SECRET || '').trim()
-      ),
-    });
-  });
-
-  // Send anonymous message
-  app.post('/api/send', (req, res) => {
-    const recipientUsername = normalizeUsername(
-      req.body?.recipientUsername || req.body?.username
-    );
-
-    const content =
-      typeof req.body?.content === 'string'
-        ? req.body.content.trim()
-        : '';
-
-    const promptUsed =
-      typeof req.body?.promptUsed === 'string' &&
-      req.body.promptUsed.trim().length > 0
-        ? req.body.promptUsed.trim().slice(0, 180)
-        : 'Send me an anonymous message for 2026!';
-
-    if (!USERNAME_REGEX.test(recipientUsername)) {
-      res.status(400).json({
-        error: 'Invalid recipient username.',
-      });
-      return;
-    }
-
-    const recipient = db.users.find(
-      (u) => u.username === recipientUsername
-    );
-
-    if (!recipient) {
-      res.status(404).json({
-        error: 'Recipient inbox does not exist.',
-      });
-      return;
-    }
-
-    if (content.length < 1 || content.length > 500) {
-      res.status(400).json({
-        error: 'Write between 1 and 500 characters.',
-      });
-      return;
-    }
-
-    const safety = checkMessageSafety(content);
-
-    if (!safety.ok) {
-      res.status(400).json({
-        error: safety.message,
-        code: safety.code,
-      });
-      return;
-    }
-
-    const clientIp = getClientIp(req);
-    const senderIpHash = hashValue(clientIp);
-
-    const isBlocked = db.blockedSenders.some(
-      (b) =>
-        b.recipientUsername === recipientUsername &&
-        b.senderIpHash === senderIpHash
-    );
-
-    if (isBlocked) {
-      res.status(403).json({
-        error: 'You cannot send messages to this inbox.',
-      });
-      return;
-    }
-
-    if (!checkRateLimit(sendRateLimitMap, senderIpHash, 5)) {
-      res.status(429).json({
-        error: 'Slow down! Max 5 messages per minute.',
-      });
-      return;
-    }
-
-    const priorCount = db.messages.filter(
-      (m) =>
-        m.recipientUsername === recipientUsername &&
-        m.senderIpHash === senderIpHash
-    ).length;
-
-    const now = new Date();
-    const device = parseUserAgentDevice(
-      req.headers['user-agent']
-    );
-    const location = extractLocationHint(req);
-
-    const timeStreak =
-      `Sent at ${formatLagosTime(now)} • ` +
-      `Message #${priorCount + 1} from this person`;
-
-    const message: MessageRecord = {
-      id: crypto.randomUUID(),
-      recipientUsername,
-      promptUsed,
-      content,
-      hintDevice: device,
-      hintLocation: location,
-      hintTimeStreak: timeStreak,
-      hintAiClue: null,
-      unlockedTier: 0,
-      senderIpHash,
-      isBlocked: false,
-      isSystemBot: false,
-      createdAt: now.toISOString(),
-    };
-
-    db.messages.push(message);
-    saveDb(db);
-
-    res.status(201).json({
-      ok: true,
-      id: message.id,
-      recipientUsername,
-    });
-  });
-
-  // Unlock message hint
-  app.post('/api/unlock-hint', async (req, res) => {
-    const user = requireAuthenticatedUser(
-      req,
-      res,
-      req.body?.username
-    );
-
-    if (!user) return;
-
-    const messageId =
-      typeof req.body?.messageId === 'string'
-        ? req.body.messageId.trim()
-        : '';
-
-    const adVerificationToken =
-      typeof req.body?.adVerificationToken === 'string'
-        ? req.body.adVerificationToken.trim()
-        : '';
-
-    const requiredSecret = (
-      process.env.APK_REWARD_SECRET || ''
-    ).trim();
-
-    if (!requiredSecret) {
-      res.status(503).json({
-        error:
-          'Rewarded ad verification secret (APK_REWARD_SECRET) is not configured on this server yet.',
-      });
-      return;
-    }
-
-    if (!timingSafeEqualStr(adVerificationToken, requiredSecret)) {
-      res.status(403).json({
-        error:
-          'Valid rewarded ad verification token from the Unfiltered26 Android APK is required.',
-      });
-      return;
-    }
-
-    const msg = db.messages.find(
-      (m) =>
-        m.id === messageId &&
-        m.recipientUsername === user.username &&
-        !m.isBlocked
-    );
-
-    if (!msg) {
-      res.status(404).json({
-        error: 'Message not found.',
-      });
-      return;
-    }
-
-    const nextTier = Math.min(3, msg.unlockedTier + 1);
-    msg.unlockedTier = nextTier;
-
-    if (nextTier === 3 && !msg.hintAiClue) {
-      try {
-        const clue = await generateAiDetectiveClue(msg);
-
-        if (!clue) {
-          res.status(503).json({
-            error:
-              'AI Detective engine is not configured yet. Set AI_API_KEY (Groq/DeepSeek) or GEMINI_API_KEY on the server.',
-          });
-          return;
-        }
-
-        msg.hintAiClue = clue;
-      } catch {
-        res.status(502).json({
-          error:
-            'AI Detective provider failed to respond. Please retry shortly.',
-        });
-        return;
-      }
-    }
-
-    saveDb(db);
-
-    res.json({
-      ok: true,
-      message: serializeMessageForOwner(msg),
-    });
-  });
-
-  // Repair streak
-  app.post('/api/repair-streak', (req, res) => {
-    const user = requireAuthenticatedUser(
-      req,
-      res,
-      req.body?.username
-    );
-
-    if (!user) return;
-
-    const adVerificationToken =
-      typeof req.body?.adVerificationToken === 'string'
-        ? req.body.adVerificationToken.trim()
-        : '';
-
-    const requiredSecret = (
-      process.env.APK_REWARD_SECRET || ''
-    ).trim();
-
-    if (!requiredSecret) {
-      res.status(503).json({
-        error: 'APK_REWARD_SECRET is not configured on this server yet.',
-      });
-      return;
-    }
-
-    if (!timingSafeEqualStr(adVerificationToken, requiredSecret)) {
-      res.status(403).json({
-        error:
-          'Watch 2 rewarded ads in the Unfiltered26 Android APK to repair your streak.',
-      });
-      return;
-    }
-
-    const adsWatched = Number(req.body?.adsWatched ?? 0);
-
-    if (adsWatched < 2) {
-      res.status(400).json({
-        error:
-          'Complete both rewarded video ads to restore your streak.',
-      });
-      return;
-    }
-
-    user.lastActiveDate = todayDateString();
-    user.streakCount = Math.max(1, user.streakCount);
-
-    saveDb(db);
-
-    res.json({
-      ok: true,
-      user: serializeUser(user),
-    });
-  });
-
-  // Block sender
-  app.post('/api/block-sender', (req, res) => {
-    const user = requireAuthenticatedUser(
-      req,
-      res,
-      req.body?.username
-    );
-
-    if (!user) return;
-
-    const messageId =
-      typeof req.body?.messageId === 'string'
-        ? req.body.messageId.trim()
-        : '';
-
-    const msg = db.messages.find(
-      (m) =>
-        m.id === messageId &&
-        m.recipientUsername === user.username
-    );
-
-    if (!msg) {
-      res.status(404).json({
-        error: 'Message not found.',
-      });
-      return;
-    }
-
-    if (msg.isSystemBot) {
-      msg.isBlocked = true;
-      saveDb(db);
+  // ==========================================================
+  // HEALTH CHECK
+  // ==========================================================
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      const { count, error } = await supabase!
+        .from('users')
+        .select('id', { count: 'exact', head: true });
+
+      if (error) throw error;
 
       res.json({
         ok: true,
-        blockedCount: db.blockedSenders.filter(
-          (b) => b.recipientUsername === user.username
-        ).length,
+        service: 'unfiltered26',
+        database: 'connected',
+        users: count ?? 0,
+        aiConfigured: isAiConfigured(),
+        envReady: envReport.isComplete,
       });
+    } catch (error) {
+      console.error('[Health] Database check failed:', error);
 
-      return;
-    }
-
-    const already = db.blockedSenders.some(
-      (b) =>
-        b.recipientUsername === user.username &&
-        b.senderIpHash === msg.senderIpHash
-    );
-
-    if (!already) {
-      db.blockedSenders.push({
-        id: crypto.randomUUID(),
-        recipientUsername: user.username,
-        senderIpHash: msg.senderIpHash,
-        createdAt: new Date().toISOString(),
+      res.status(503).json({
+        ok: false,
+        service: 'unfiltered26',
+        database: 'disconnected',
       });
     }
+  });
 
-    for (const item of db.messages) {
-      if (
-        item.recipientUsername === user.username &&
-        item.senderIpHash === msg.senderIpHash
-      ) {
-        item.isBlocked = true;
+  // ==========================================================
+  // CHECK USERNAME AVAILABILITY
+  // ==========================================================
+
+  app.get('/api/check-username', async (req, res) => {
+    try {
+      const username = normalizeUsername(req.query.username);
+
+      if (!username) {
+        res.json({
+          available: false,
+          reason: 'Enter a username (3-20 letters).',
+        });
+
+        return;
       }
+
+      if (!USERNAME_REGEX.test(username)) {
+        res.json({
+          available: false,
+          reason:
+            'Use 3-20 letters only. No numbers, spaces, or special characters.',
+        });
+
+        return;
+      }
+
+      const { data, error } = await supabase!
+        .from('users')
+        .select('id')
+        .eq('username', username)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      const taken = Boolean(data);
+
+      res.json({
+        available: !taken,
+        username,
+        reason: taken
+          ? 'Already claimed! Try another username.'
+          : 'Available! Claim it now.',
+      });
+    } catch (error) {
+      console.error('[Username] Availability check failed:', error);
+
+      res.status(500).json({
+        available: false,
+        reason: 'Unable to check username right now. Please try again.',
+      });
     }
-
-    saveDb(db);
-
-    res.json({
-      ok: true,
-      blockedCount: db.blockedSenders.filter(
-        (b) => b.recipientUsername === user.username
-      ).length,
-    });
   });
 
-  // Report abuse
-  app.post('/api/report-abuse', (req, res) => {
-    const targetUsername = normalizeUsername(
-      req.body?.targetUsername
-    );
+  // ==========================================================
+  // PUBLIC USER PROFILE
+  // ==========================================================
 
-    const messageId =
-      typeof req.body?.messageId === 'string' &&
-      req.body.messageId.trim()
-        ? req.body.messageId.trim()
-        : null;
+  app.get('/api/user', async (req, res) => {
+    try {
+      const username = normalizeUsername(req.query.username);
 
-    const reason =
-      typeof req.body?.reason === 'string'
-        ? req.body.reason.trim().slice(0, 80)
-        : '';
+      if (!USERNAME_REGEX.test(username)) {
+        res.status(400).json({
+          error: 'Invalid username format.',
+        });
 
-    const details =
-      typeof req.body?.details === 'string' &&
-      req.body.details.trim()
-        ? req.body.details.trim().slice(0, 500)
-        : null;
+        return;
+      }
 
-    if (!USERNAME_REGEX.test(targetUsername)) {
-      res.status(400).json({
-        error: 'Valid target username is required.',
+      const { data, error } = await supabase!
+        .from('users')
+        .select('username, streak_count, created_at')
+        .eq('username', username)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (!data) {
+        res.status(404).json({
+          error: 'This Unfiltered26 link has not been claimed yet.',
+        });
+
+        return;
+      }
+
+      res.json({
+        username: data.username,
+        streakCount: Number(data.streak_count ?? 0),
+        createdAt: data.created_at,
       });
-      return;
-    }
+    } catch (error) {
+      console.error('[User] Profile lookup failed:', error);
 
-    if (reason.length < 3) {
-      res.status(400).json({
-        error: 'Please select a reason for reporting.',
+      res.status(500).json({
+        error: 'Unable to load this profile.',
       });
-      return;
     }
-
-    const reporterIpHash = hashValue(getClientIp(req));
-
-    if (!checkRateLimit(reportRateLimitMap, reporterIpHash, 5)) {
-      res.status(429).json({
-        error: 'Too many reports submitted. Try again in a minute.',
-      });
-      return;
-    }
-
-    const report: AbuseReportRecord = {
-      id: crypto.randomUUID(),
-      targetUsername,
-      messageId,
-      reason,
-      details,
-      reporterIpHash,
-      status: 'open',
-      createdAt: new Date().toISOString(),
-    };
-
-    db.abuseReports.push(report);
-    saveDb(db);
-
-    res.status(201).json({
-      ok: true,
-      id: report.id,
-    });
   });
 
-  // Dynamic OG SVG preview image
+  // ==========================================================
+  // CLAIM USERNAME
+  // ==========================================================
+
+  app.post('/api/claim-username', async (req, res) => {
+    try {
+      const username = normalizeUsername(req.body?.username);
+
+      if (!USERNAME_REGEX.test(username)) {
+        res.status(400).json({
+          error:
+            'Username must contain 3-20 letters only. No numbers, spaces, or special characters.',
+        });
+
+        return;
+      }
+
+      const secretToken = crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+
+      const userRow = {
+        id: crypto.randomUUID(),
+        username,
+        token_hash: hashValue(secretToken),
+        streak_count: 1,
+        last_active_date: todayDateString(),
+        created_at: nowIso,
+      };
+
+      // The UNIQUE constraint on users.username protects
+      // against simultaneous duplicate username claims.
+      const { data: insertedUser, error: userError } =
+        await supabase!
+          .from('users')
+          .insert(userRow)
+          .select('*')
+          .single();
+
+      if (userError) {
+        if (userError.code === '23505') {
+          res.status(409).json({
+            error: `@${username} is already taken! Pick another handle.`,
+          });
+
+          return;
+        }
+
+        console.error('[Claim] User insert failed:', userError);
+
+        res.status(500).json({
+          error: 'Unable to claim username. Please try again.',
+        });
+
+        return;
+      }
+
+      const welcomeMessage = {
+        id: crypto.randomUUID(),
+        recipient_username: username,
+        prompt_used: 'Welcome to Unfiltered26!',
+
+        content:
+          `Yo @${username}! Your 2026 anonymous inbox is live. ` +
+          'Share your 9:16 story card on WhatsApp Status, Instagram Stories, or TikTok to receive real confessions.',
+
+        hint_device: 'Unfiltered26 Cloud Bot',
+        hint_location: 'Unfiltered26 HQ',
+
+        hint_time_streak:
+          `Joined at ${formatLagosTime(new Date())} • Message #1`,
+
+        hint_ai_clue: null,
+        unlocked_tier: 0,
+        sender_ip_hash: 'system_bot',
+        is_blocked: false,
+        is_system_bot: true,
+        created_at: nowIso,
+      };
+
+      const { error: messageError } = await supabase!
+        .from('messages')
+        .insert(welcomeMessage);
+
+      if (messageError) {
+        console.error(
+          '[Claim] Welcome message insert failed:',
+          messageError
+        );
+
+        // Roll back the account if the welcome message fails.
+        await supabase!
+          .from('users')
+          .delete()
+          .eq('id', insertedUser.id);
+
+        res.status(500).json({
+          error:
+            'Your username could not be fully initialized. Please try again.',
+        });
+
+        return;
+      }
+
+      const user = mapUser(insertedUser);
+
+      res.status(201).json({
+        username: user.username,
+        secret_token: secretToken,
+        user: serializeUser(user),
+      });
+    } catch (error) {
+      console.error('[Claim] Unexpected error:', error);
+
+      res.status(500).json({
+        error: 'Unable to claim username. Please try again.',
+      });
+    }
+  });
+
+  // ==========================================================
+  // INBOX
+  // ==========================================================
+
+  app.get('/api/inbox', async (req, res) => {
+    try {
+      const user = await requireAuthenticatedUser(
+        req,
+        res,
+        req.query.username,
+        supabase!
+      );
+
+      if (!user) return;
+
+      const today = todayDateString();
+
+      const daysSince = daysBetweenDates(
+        user.lastActiveDate,
+        today
+      );
+
+      // Update streak when the user returns the following day.
+      if (daysSince === 1) {
+        user.streakCount += 1;
+        user.lastActiveDate = today;
+
+        const { error: updateError } = await supabase!
+          .from('users')
+          .update({
+            streak_count: user.streakCount,
+            last_active_date: today,
+          })
+          .eq('id', user.id);
+
+        if (updateError) throw updateError;
+      }
+
+      const { data: messageRows, error: messageError } =
+        await supabase!
+          .from('messages')
+          .select('*')
+          .eq('recipient_username', user.username)
+          .eq('is_blocked', false)
+          .order('created_at', { ascending: false });
+
+      if (messageError) throw messageError;
+
+      const { count: blockedCount, error: blockedError } =
+        await supabase!
+          .from('blocked_senders')
+          .select('id', { count: 'exact', head: true })
+          .eq('recipient_username', user.username);
+
+      if (blockedError) throw blockedError;
+
+      const userMessages = (messageRows || []).map(mapMessage);
+
+      res.json({
+        user: serializeUser(user),
+
+        messages: userMessages.map(
+          serializeMessageForOwner
+        ),
+
+        blockedCount: blockedCount ?? 0,
+        totalReceived: userMessages.length,
+        aiConfigured: isAiConfigured(),
+
+        apkRewardRequired: Boolean(
+          (process.env.APK_REWARD_SECRET || '').trim()
+        ),
+      });
+    } catch (error) {
+      console.error('[Inbox] Failed to load inbox:', error);
+
+      res.status(500).json({
+        error: 'Unable to load your inbox. Please try again.',
+      });
+    }
+  });
+
+  // ==========================================================
+  // SEND ANONYMOUS MESSAGE
+  // ==========================================================
+
+  app.post('/api/send', async (req, res) => {
+    try {
+      const recipientUsername = normalizeUsername(
+        req.body?.recipientUsername || req.body?.username
+      );
+
+      const content =
+        typeof req.body?.content === 'string'
+          ? req.body.content.trim()
+          : '';
+
+      const promptUsed =
+        typeof req.body?.promptUsed === 'string' &&
+        req.body.promptUsed.trim().length > 0
+          ? req.body.promptUsed.trim().slice(0, 180)
+          : 'Send me an anonymous message for 2026!';
+
+      if (!USERNAME_REGEX.test(recipientUsername)) {
+        res.status(400).json({
+          error: 'Invalid recipient username.',
+        });
+
+        return;
+      }
+
+      const { data: recipient, error: recipientError } =
+        await supabase!
+          .from('users')
+          .select('username')
+          .eq('username', recipientUsername)
+          .maybeSingle();
+
+      if (recipientError) throw recipientError;
+
+      if (!recipient) {
+        res.status(404).json({
+          error: 'Recipient inbox does not exist.',
+        });
+
+        return;
+      }
+
+      if (content.length < 1 || content.length > 500) {
+        res.status(400).json({
+          error: 'Write between 1 and 500 characters.',
+        });
+
+        return;
+      }
+
+      const safety = checkMessageSafety(content);
+
+      if (!safety.ok) {
+        res.status(400).json({
+          error: safety.message,
+          code: safety.code,
+        });
+
+        return;
+      }
+
+      const clientIp = getClientIp(req);
+      const senderIpHash = hashValue(clientIp);
+
+      const { data: blocked, error: blockedError } =
+        await supabase!
+          .from('blocked_senders')
+          .select('id')
+          .eq('recipient_username', recipientUsername)
+          .eq('sender_ip_hash', senderIpHash)
+          .limit(1)
+          .maybeSingle();
+
+      if (blockedError) throw blockedError;
+
+      if (blocked) {
+        res.status(403).json({
+          error: 'You cannot send messages to this inbox.',
+        });
+
+        return;
+      }
+
+      if (!checkRateLimit(sendRateLimitMap, senderIpHash, 5)) {
+        res.status(429).json({
+          error: 'Slow down! Max 5 messages per minute.',
+        });
+
+        return;
+      }
+
+      const { count: priorCount, error: countError } =
+        await supabase!
+          .from('messages')
+          .select('id', { count: 'exact', head: true })
+          .eq('recipient_username', recipientUsername)
+          .eq('sender_ip_hash', senderIpHash);
+
+      if (countError) throw countError;
+
+      const now = new Date();
+
+      const device = parseUserAgentDevice(
+        req.headers['user-agent']
+      );
+
+      const location = extractLocationHint(req);
+
+      const timeStreak =
+        `Sent at ${formatLagosTime(now)} • ` +
+        `Message #${(priorCount ?? 0) + 1} from this person`;
+
+      const messageRow = {
+        id: crypto.randomUUID(),
+        recipient_username: recipientUsername,
+        prompt_used: promptUsed,
+        content,
+        hint_device: device,
+        hint_location: location,
+        hint_time_streak: timeStreak,
+        hint_ai_clue: null,
+        unlocked_tier: 0,
+        sender_ip_hash: senderIpHash,
+        is_blocked: false,
+        is_system_bot: false,
+        created_at: now.toISOString(),
+      };
+
+      const { data: insertedMessage, error: insertError } =
+        await supabase!
+          .from('messages')
+          .insert(messageRow)
+          .select('id')
+          .single();
+
+      if (insertError) throw insertError;
+
+      res.status(201).json({
+        ok: true,
+        id: insertedMessage.id,
+        recipientUsername,
+      });
+    } catch (error) {
+      console.error('[Send] Message failed:', error);
+
+      res.status(500).json({
+        error: 'Unable to send your message. Please try again.',
+      });
+    }
+  });
+
+  // ==========================================================
+  // UNLOCK MESSAGE HINT
+  // ==========================================================
+
+  app.post('/api/unlock-hint', async (req, res) => {
+    try {
+      const user = await requireAuthenticatedUser(
+        req,
+        res,
+        req.body?.username,
+        supabase!
+      );
+
+      if (!user) return;
+
+      const messageId =
+        typeof req.body?.messageId === 'string'
+          ? req.body.messageId.trim()
+          : '';
+
+      const adVerificationToken =
+        typeof req.body?.adVerificationToken === 'string'
+          ? req.body.adVerificationToken.trim()
+          : '';
+
+      const requiredSecret = (
+        process.env.APK_REWARD_SECRET || ''
+      ).trim();
+
+      if (!requiredSecret) {
+        res.status(503).json({
+          error:
+            'Rewarded ad verification secret (APK_REWARD_SECRET) is not configured on this server yet.',
+        });
+
+        return;
+      }
+
+      if (!timingSafeEqualStr(adVerificationToken, requiredSecret)) {
+        res.status(403).json({
+          error:
+            'Valid rewarded ad verification token from the Unfiltered26 Android APK is required.',
+        });
+
+        return;
+      }
+
+      const { data: messageRow, error: messageError } =
+        await supabase!
+          .from('messages')
+          .select('*')
+          .eq('id', messageId)
+          .eq('recipient_username', user.username)
+          .eq('is_blocked', false)
+          .maybeSingle();
+
+      if (messageError) throw messageError;
+
+      if (!messageRow) {
+        res.status(404).json({
+          error: 'Message not found.',
+        });
+
+        return;
+      }
+
+      const msg = mapMessage(messageRow);
+
+      const nextTier = Math.min(3, msg.unlockedTier + 1);
+
+      let newAiClue = msg.hintAiClue;
+
+      if (nextTier === 3 && !newAiClue) {
+        try {
+          newAiClue = await generateAiDetectiveClue(msg);
+
+          if (!newAiClue) {
+            res.status(503).json({
+              error:
+                'AI Detective engine is not configured yet. Set AI_API_KEY or GEMINI_API_KEY on the server.',
+            });
+
+            return;
+          }
+        } catch (error) {
+          console.error('[Hints] AI generation failed:', error);
+
+          res.status(502).json({
+            error:
+              'AI Detective provider failed to respond. Please retry shortly.',
+          });
+
+          return;
+        }
+      }
+
+      const { data: updatedRow, error: updateError } =
+        await supabase!
+          .from('messages')
+          .update({
+            unlocked_tier: nextTier,
+            hint_ai_clue: newAiClue,
+          })
+          .eq('id', msg.id)
+          .eq('recipient_username', user.username)
+          .select('*')
+          .single();
+
+      if (updateError) throw updateError;
+
+      res.json({
+        ok: true,
+        message: serializeMessageForOwner(
+          mapMessage(updatedRow)
+        ),
+      });
+    } catch (error) {
+      console.error('[Hints] Unlock failed:', error);
+
+      res.status(500).json({
+        error: 'Unable to unlock this hint. Please try again.',
+      });
+    }
+  });
+
+  // ==========================================================
+  // REPAIR STREAK
+  // ==========================================================
+
+  app.post('/api/repair-streak', async (req, res) => {
+    try {
+      const user = await requireAuthenticatedUser(
+        req,
+        res,
+        req.body?.username,
+        supabase!
+      );
+
+      if (!user) return;
+
+      const adVerificationToken =
+        typeof req.body?.adVerificationToken === 'string'
+          ? req.body.adVerificationToken.trim()
+          : '';
+
+      const requiredSecret = (
+        process.env.APK_REWARD_SECRET || ''
+      ).trim();
+
+      if (!requiredSecret) {
+        res.status(503).json({
+          error: 'APK_REWARD_SECRET is not configured on this server yet.',
+        });
+
+        return;
+      }
+
+      if (!timingSafeEqualStr(adVerificationToken, requiredSecret)) {
+        res.status(403).json({
+          error:
+            'Watch 2 rewarded ads in the Unfiltered26 Android APK to repair your streak.',
+        });
+
+        return;
+      }
+
+      const adsWatched = Number(req.body?.adsWatched ?? 0);
+
+      if (!Number.isFinite(adsWatched) || adsWatched < 2) {
+        res.status(400).json({
+          error:
+            'Complete both rewarded video ads to restore your streak.',
+        });
+
+        return;
+      }
+
+      user.lastActiveDate = todayDateString();
+      user.streakCount = Math.max(1, user.streakCount);
+
+      const { error: updateError } = await supabase!
+        .from('users')
+        .update({
+          last_active_date: user.lastActiveDate,
+          streak_count: user.streakCount,
+        })
+        .eq('id', user.id);
+
+      if (updateError) throw updateError;
+
+      res.json({
+        ok: true,
+        user: serializeUser(user),
+      });
+    } catch (error) {
+      console.error('[Streak] Repair failed:', error);
+
+      res.status(500).json({
+        error: 'Unable to repair your streak. Please try again.',
+      });
+    }
+  });
+
+  // ==========================================================
+  // BLOCK SENDER
+  // ==========================================================
+
+  app.post('/api/block-sender', async (req, res) => {
+    try {
+      const user = await requireAuthenticatedUser(
+        req,
+        res,
+        req.body?.username,
+        supabase!
+      );
+
+      if (!user) return;
+
+      const messageId =
+        typeof req.body?.messageId === 'string'
+          ? req.body.messageId.trim()
+          : '';
+
+      const { data: messageRow, error: messageError } =
+        await supabase!
+          .from('messages')
+          .select('*')
+          .eq('id', messageId)
+          .eq('recipient_username', user.username)
+          .maybeSingle();
+
+      if (messageError) throw messageError;
+
+      if (!messageRow) {
+        res.status(404).json({
+          error: 'Message not found.',
+        });
+
+        return;
+      }
+
+      const msg = mapMessage(messageRow);
+
+      // System messages can be hidden without blocking an IP.
+      if (msg.isSystemBot) {
+        const { error: hideError } = await supabase!
+          .from('messages')
+          .update({ is_blocked: true })
+          .eq('id', msg.id)
+          .eq('recipient_username', user.username);
+
+        if (hideError) throw hideError;
+      } else {
+        const senderIpHash = msg.senderIpHash;
+
+        if (!senderIpHash) {
+          res.status(400).json({
+            error: 'This message cannot be blocked.',
+          });
+
+          return;
+        }
+
+        const { data: already, error: alreadyError } =
+          await supabase!
+            .from('blocked_senders')
+            .select('id')
+            .eq('recipient_username', user.username)
+            .eq('sender_ip_hash', senderIpHash)
+            .limit(1)
+            .maybeSingle();
+
+        if (alreadyError) throw alreadyError;
+
+        if (!already) {
+          const { error: blockError } = await supabase!
+            .from('blocked_senders')
+            .insert({
+              id: crypto.randomUUID(),
+              recipient_username: user.username,
+              sender_ip_hash: senderIpHash,
+              created_at: new Date().toISOString(),
+            });
+
+          if (blockError) throw blockError;
+        }
+
+        const { error: messageUpdateError } = await supabase!
+          .from('messages')
+          .update({ is_blocked: true })
+          .eq('recipient_username', user.username)
+          .eq('sender_ip_hash', senderIpHash);
+
+        if (messageUpdateError) throw messageUpdateError;
+      }
+
+      const { count, error: countError } = await supabase!
+        .from('blocked_senders')
+        .select('id', { count: 'exact', head: true })
+        .eq('recipient_username', user.username);
+
+      if (countError) throw countError;
+
+      res.json({
+        ok: true,
+        blockedCount: count ?? 0,
+      });
+    } catch (error) {
+      console.error('[Block] Failed:', error);
+
+      res.status(500).json({
+        error: 'Unable to block this sender. Please try again.',
+      });
+    }
+  });
+
+  // ==========================================================
+  // REPORT ABUSE
+  // ==========================================================
+
+  app.post('/api/report-abuse', async (req, res) => {
+    try {
+      const targetUsername = normalizeUsername(
+        req.body?.targetUsername
+      );
+
+      const messageId =
+        typeof req.body?.messageId === 'string' &&
+        req.body.messageId.trim()
+          ? req.body.messageId.trim()
+          : null;
+
+      const reason =
+        typeof req.body?.reason === 'string'
+          ? req.body.reason.trim().slice(0, 80)
+          : '';
+
+      const details =
+        typeof req.body?.details === 'string' &&
+        req.body.details.trim()
+          ? req.body.details.trim().slice(0, 500)
+          : null;
+
+      if (!USERNAME_REGEX.test(targetUsername)) {
+        res.status(400).json({
+          error: 'Valid target username is required.',
+        });
+
+        return;
+      }
+
+      if (reason.length < 3) {
+        res.status(400).json({
+          error: 'Please select a reason for reporting.',
+        });
+
+        return;
+      }
+
+      const reporterIpHash = hashValue(getClientIp(req));
+
+      if (!checkRateLimit(reportRateLimitMap, reporterIpHash, 5)) {
+        res.status(429).json({
+          error: 'Too many reports submitted. Try again in a minute.',
+        });
+
+        return;
+      }
+
+      const reportRow = {
+        id: crypto.randomUUID(),
+        target_username: targetUsername,
+        message_id: messageId,
+        reason,
+        details,
+        reporter_ip_hash: reporterIpHash,
+        status: 'open',
+        created_at: new Date().toISOString(),
+      };
+
+      const { data, error } = await supabase!
+        .from('abuse_reports')
+        .insert(reportRow)
+        .select('id')
+        .single();
+
+      if (error) throw error;
+
+      res.status(201).json({
+        ok: true,
+        id: data.id,
+      });
+    } catch (error) {
+      console.error('[Report] Failed:', error);
+
+      res.status(500).json({
+        error: 'Unable to submit your report. Please try again.',
+      });
+    }
+  });
+
+  // ==========================================================
+  // DYNAMIC OPEN GRAPH SVG
+  // ==========================================================
+
+  function escapeXml(value: string): string {
+    return value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&apos;');
+  }
+
   app.get('/api/og/:username', (req, res) => {
     const username = normalizeUsername(req.params.username);
 
@@ -1206,6 +1641,7 @@ async function startServer() {
         : 'Send me an unfiltered anonymous message for 2026!';
 
     const displayHost = getSiteDisplayHost(getPublicSiteUrl());
+
     const safeUser = escapeXml(`@${username}`);
     const safePrompt = escapeXml(prompt);
     const safeHost = escapeXml(displayHost);
@@ -1224,13 +1660,19 @@ async function startServer() {
 
     res.setHeader('Content-Type', 'image/svg+xml');
     res.setHeader('Cache-Control', 'public, max-age=300');
+
     res.send(svg);
   });
 
-  // Mount Vite middleware in development, static dist in production
+  // ==========================================================
+  // VITE / PRODUCTION FRONTEND
+  // ==========================================================
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+      },
       appType: 'spa',
     });
 
@@ -1245,14 +1687,23 @@ async function startServer() {
     });
   }
 
+  // ==========================================================
+  // START SERVER
+  // ==========================================================
+
   const PORT = Number(process.env.PORT) || 3000;
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Unfiltered26 server running on port ${PORT}`);
+    console.log(
+      `[Unfiltered26] Server running on port ${PORT}`
+    );
+
+    console.log('[Unfiltered26] Supabase connected.');
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
+startServer().catch((error) => {
+  console.error('[Unfiltered26] Failed to start server:', error);
+
   process.exit(1);
 });

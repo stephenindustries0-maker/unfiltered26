@@ -458,6 +458,8 @@ export function InboxPage({
         message={selectedHintMsg}
         username={session.username}
         secretToken={session.secretToken}
+        apkUrl=""
+        onNavigateDownload={() => {}}
       />
 
       <StoryCardModal
@@ -482,3 +484,6 @@ export function InboxPage({
     </div>
   );
 }
+
+
+
