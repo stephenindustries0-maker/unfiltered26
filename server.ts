@@ -1,3 +1,4 @@
+
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import crypto from 'node:crypto';
@@ -17,7 +18,7 @@ interface UserRecord {
   username: string;
   tokenHash: string;
   streakCount: number;
-  lastActiveDate: string; // YYYY-MM-DD
+  lastActiveDate: string;
   createdAt: string;
 }
 
@@ -77,22 +78,31 @@ function ensureDir(dir: string) {
 
 function loadDb(): DatabaseShape {
   ensureDir(DATA_DIR);
+
   if (fs.existsSync(DB_PATH)) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8')) as Partial<DatabaseShape>;
+      const parsed = JSON.parse(
+        fs.readFileSync(DB_PATH, 'utf8')
+      ) as Partial<DatabaseShape>;
+
       return {
         meta: {
           salt: parsed.meta?.salt || crypto.randomBytes(24).toString('hex'),
         },
         users: Array.isArray(parsed.users) ? parsed.users : [],
         messages: Array.isArray(parsed.messages) ? parsed.messages : [],
-        blockedSenders: Array.isArray(parsed.blockedSenders) ? parsed.blockedSenders : [],
-        abuseReports: Array.isArray(parsed.abuseReports) ? parsed.abuseReports : [],
+        blockedSenders: Array.isArray(parsed.blockedSenders)
+          ? parsed.blockedSenders
+          : [],
+        abuseReports: Array.isArray(parsed.abuseReports)
+          ? parsed.abuseReports
+          : [],
       };
     } catch {
       // Recover cleanly with empty state if JSON cannot be parsed
     }
   }
+
   const initial: DatabaseShape = {
     meta: { salt: crypto.randomBytes(24).toString('hex') },
     users: [],
@@ -100,12 +110,14 @@ function loadDb(): DatabaseShape {
     blockedSenders: [],
     abuseReports: [],
   };
+
   saveDb(initial);
   return initial;
 }
 
 function saveDb(next: DatabaseShape) {
   ensureDir(DATA_DIR);
+
   const tmpPath = `${DB_PATH}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2), 'utf8');
   fs.renameSync(tmpPath, DB_PATH);
@@ -127,11 +139,19 @@ function getPublicSiteUrl(): string {
 }
 
 function getApkUrl(): string {
-  const raw = (process.env.NEXT_PUBLIC_APK_URL || process.env.VITE_APK_URL || '').trim();
+  const raw = (
+    process.env.NEXT_PUBLIC_APK_URL ||
+    process.env.VITE_APK_URL ||
+    ''
+  ).trim();
+
   if (!raw) return '';
+
   try {
     const parsed = new URL(raw);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? raw : '';
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+      ? raw
+      : '';
   } catch {
     return '';
   }
@@ -140,6 +160,7 @@ function getApkUrl(): string {
 function getValidScriptUrl(raw?: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
+
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' ? trimmed : '';
@@ -151,12 +172,16 @@ function getValidScriptUrl(raw?: string): string {
 function isAiConfigured(): boolean {
   const hasOpenAiCompat = Boolean((process.env.AI_API_KEY || '').trim());
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
-  const hasGemini = Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY');
+
+  const hasGemini = Boolean(
+    geminiKey && geminiKey !== 'MY_GEMINI_API_KEY'
+  );
+
   return hasOpenAiCompat || hasGemini;
 }
 
 // ---------- Security & Helpers ----------
-const USERNAME_REGEX = /^[a-z0-9_]{3,20}$/;
+const USERNAME_REGEX = /^[a-z]{3,20}$/;
 
 function normalizeUsername(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -165,21 +190,29 @@ function normalizeUsername(raw: unknown): string {
 
 function hashValue(value: string): string {
   const salt = process.env.IP_HASH_SALT || db.meta.salt;
-  return crypto.createHash('sha256').update(`${salt}:${value}`).digest('hex');
+
+  return crypto
+    .createHash('sha256')
+    .update(`${salt}:${value}`)
+    .digest('hex');
 }
 
 function timingSafeEqualStr(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
   const bufB = Buffer.from(b);
+
   if (bufA.length !== bufB.length) return false;
+
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
 function getBearerToken(req: Request): string {
   const header = req.headers.authorization;
+
   if (typeof header === 'string' && header.startsWith('Bearer ')) {
     return header.slice(7).trim();
   }
+
   return '';
 }
 
@@ -190,37 +223,52 @@ function requireAuthenticatedUser(
 ): UserRecord | null {
   const username = normalizeUsername(usernameRaw);
   const token = getBearerToken(req);
+
   if (!username || !USERNAME_REGEX.test(username) || !token) {
-    res.status(401).json({ error: 'Missing valid username or ownership token.' });
+    res.status(401).json({
+      error: 'Missing valid username or ownership token.',
+    });
     return null;
   }
+
   const user = db.users.find((u) => u.username === username);
+
   if (!user) {
     res.status(404).json({ error: 'Username not found.' });
     return null;
   }
+
   const candidateHash = hashValue(token);
+
   if (!timingSafeEqualStr(user.tokenHash, candidateHash)) {
-    res.status(403).json({ error: 'Ownership token does not match this username.' });
+    res.status(403).json({
+      error: 'Ownership token does not match this username.',
+    });
     return null;
   }
+
   return user;
 }
 
 function getClientIp(req: Request): string {
   const forwarded = req.headers['x-forwarded-for'];
+
   if (typeof forwarded === 'string' && forwarded.length > 0) {
     return forwarded.split(',')[0].trim();
   }
+
   const realIp = req.headers['x-real-ip'];
+
   if (typeof realIp === 'string' && realIp.length > 0) {
     return realIp.trim();
   }
+
   return req.socket?.remoteAddress || 'unknown';
 }
 
 function parseUserAgentDevice(uaRaw: unknown): string {
   const ua = typeof uaRaw === 'string' ? uaRaw : '';
+
   if (!ua) return 'Mobile Browser';
   if (/iphone/i.test(ua)) return 'iPhone';
   if (/ipad/i.test(ua)) return 'iPad';
@@ -235,17 +283,31 @@ function parseUserAgentDevice(uaRaw: unknown): string {
   if (/macintosh|mac os x/i.test(ua)) return 'Desktop / Mac';
   if (/windows nt/i.test(ua)) return 'Desktop / Windows';
   if (/linux/i.test(ua)) return 'Desktop / Linux';
+
   return 'Mobile Browser';
 }
 
 function extractLocationHint(req: Request): string {
-  const rawCity = req.headers['x-vercel-ip-city'] || req.headers['cf-ipcity'];
-  const rawCountry = req.headers['x-vercel-ip-country'] || req.headers['cf-ipcountry'];
-  const city = typeof rawCity === 'string' ? decodeURIComponent(rawCity).trim() : '';
-  const country = typeof rawCountry === 'string' ? rawCountry.trim().toUpperCase() : '';
+  const rawCity =
+    req.headers['x-vercel-ip-city'] || req.headers['cf-ipcity'];
+
+  const rawCountry =
+    req.headers['x-vercel-ip-country'] || req.headers['cf-ipcountry'];
+
+  const city =
+    typeof rawCity === 'string'
+      ? decodeURIComponent(rawCity).trim()
+      : '';
+
+  const country =
+    typeof rawCountry === 'string'
+      ? rawCountry.trim().toUpperCase()
+      : '';
+
   if (city && country) return `${city}, ${country}`;
   if (city) return city;
   if (country) return country;
+
   return 'Location unavailable';
 }
 
@@ -258,7 +320,10 @@ function formatLagosTime(date: Date): string {
       hour12: true,
     }).format(date);
   } catch {
-    return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return date.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+    });
   }
 }
 
@@ -269,12 +334,17 @@ function todayDateString(): string {
 function daysBetweenDates(dateStr: string, refStr: string): number {
   const d1 = new Date(`${dateStr}T00:00:00Z`).getTime();
   const d2 = new Date(`${refStr}T00:00:00Z`).getTime();
-  return Math.max(0, Math.floor((d2 - d1) / (1000 * 60 * 60 * 24)));
+
+  return Math.max(
+    0,
+    Math.floor((d2 - d1) / (1000 * 60 * 60 * 24))
+  );
 }
 
 function serializeUser(user: UserRecord) {
   const today = todayDateString();
   const daysSinceActive = daysBetweenDates(user.lastActiveDate, today);
+
   return {
     username: user.username,
     streakCount: user.streakCount,
@@ -310,11 +380,21 @@ const SELF_HARM_PATTERNS = [
   /\bwant to die\b/i,
 ];
 
-const SEVERE_ABUSE_WORDS = ['kys', 'go die', 'kill yourself', 'nigger', 'faggot'];
+const SEVERE_ABUSE_WORDS = [
+  'kys',
+  'go die',
+  'kill yourself',
+  'nigger',
+  'faggot',
+];
 
 function checkMessageSafety(
   text: string
-): { ok: true } | { ok: false; code: 'self_harm' | 'abuse'; message: string } {
+): { ok: true } | {
+  ok: false;
+  code: 'self_harm' | 'abuse';
+  message: string;
+} {
   for (const re of SELF_HARM_PATTERNS) {
     if (re.test(text)) {
       return {
@@ -325,16 +405,20 @@ function checkMessageSafety(
       };
     }
   }
+
   const lower = text.toLowerCase();
+
   for (const word of SEVERE_ABUSE_WORDS) {
     if (lower.includes(word)) {
       return {
         ok: false,
         code: 'abuse',
-        message: 'This message violates Unfiltered26 anti-bullying rules.',
+        message:
+          'This message violates Unfiltered26 anti-bullying rules.',
       };
     }
   }
+
   return { ok: true };
 }
 
@@ -350,8 +434,11 @@ function escapeXml(str: string): string {
 function isAllowedExternalAiUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
+
     if (parsed.protocol !== 'https:') return false;
+
     const host = parsed.hostname.toLowerCase();
+
     if (
       host === 'localhost' ||
       host === '127.0.0.1' ||
@@ -364,51 +451,72 @@ function isAllowedExternalAiUrl(rawUrl: string): boolean {
     ) {
       return false;
     }
+
     return true;
   } catch {
     return false;
   }
 }
 
-async function generateAiDetectiveClue(msg: MessageRecord): Promise<string | null> {
+async function generateAiDetectiveClue(
+  msg: MessageRecord
+): Promise<string | null> {
   const systemPrompt =
     'You are the playful Unfiltered26 Detective Owl. Write exactly 2 short, witty, harmless sentences guessing the sender vibe, texting energy, or closeness based only on the message text, prompt, device type, and timing. Never claim real identity or personal data.';
-  const userPrompt = `Prompt: "${msg.promptUsed}"\nMessage: "${msg.content}"\nDevice: ${msg.hintDevice}\nTiming: ${msg.hintTimeStreak}`;
 
-  // 1. Primary swappable OpenAI-compatible engine (Groq default / DeepSeek ready)
-  const aiBaseUrl = (process.env.AI_BASE_URL || 'https://api.groq.com/openai/v1').replace(
-    /\/+$/,
-    ''
-  );
+  const userPrompt =
+    `Prompt: "${msg.promptUsed}"\n` +
+    `Message: "${msg.content}"\n` +
+    `Device: ${msg.hintDevice}\n` +
+    `Timing: ${msg.hintTimeStreak}`;
+
+  // 1. Primary swappable OpenAI-compatible engine
+  const aiBaseUrl = (
+    process.env.AI_BASE_URL ||
+    'https://api.groq.com/openai/v1'
+  ).replace(/\/+$/, '');
+
   const aiApiKey = (process.env.AI_API_KEY || '').trim();
-  const aiModel = (process.env.AI_MODEL || 'llama-3.1-8b-instant').trim();
+  const aiModel = (
+    process.env.AI_MODEL || 'llama-3.1-8b-instant'
+  ).trim();
 
   if (aiApiKey && isAllowedExternalAiUrl(aiBaseUrl)) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 9000);
+
     try {
-      const response = await fetch(`${aiBaseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${aiApiKey}`,
-        },
-        body: JSON.stringify({
-          model: aiModel,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          temperature: 0.8,
-          max_tokens: 120,
-        }),
-        signal: controller.signal,
-      });
+      const response = await fetch(
+        `${aiBaseUrl}/chat/completions`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${aiApiKey}`,
+          },
+          body: JSON.stringify({
+            model: aiModel,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            temperature: 0.8,
+            max_tokens: 120,
+          }),
+          signal: controller.signal,
+        }
+      );
+
       if (response.ok) {
         const data = (await response.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
+          choices?: Array<{
+            message?: { content?: string };
+          }>;
         };
-        const content = data.choices?.[0]?.message?.content?.trim();
+
+        const content =
+          data.choices?.[0]?.message?.content?.trim();
+
         if (content) return content;
       }
     } finally {
@@ -416,66 +524,85 @@ async function generateAiDetectiveClue(msg: MessageRecord): Promise<string | nul
     }
   }
 
-  // 2. Server-side Gemini fallback when GEMINI_API_KEY is configured
+  // 2. Server-side Gemini fallback
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+
   if (geminiKey && geminiKey !== 'MY_GEMINI_API_KEY') {
     const ai = new GoogleGenAI({ apiKey: geminiKey });
+
     const res = await ai.models.generateContent({
       model: 'gemini-2.5-flash',
       contents: `${systemPrompt}\n\n${userPrompt}`,
     });
+
     const text = res.text?.trim();
+
     if (text) return text;
   }
 
-  // Strictly honest: return null when no live AI provider is configured
   return null;
 }
 
-function checkRateLimit(map: Map<string, number[]>, key: string, maxPerMin: number): boolean {
+function checkRateLimit(
+  map: Map<string, number[]>,
+  key: string,
+  maxPerMin: number
+): boolean {
   const now = Date.now();
   const windowStart = now - 60_000;
-  const existing = (map.get(key) || []).filter((ts) => ts > windowStart);
+
+  const existing = (map.get(key) || []).filter(
+    (ts) => ts > windowStart
+  );
+
   if (existing.length >= maxPerMin) {
     map.set(key, existing);
     return false;
   }
+
   existing.push(now);
   map.set(key, existing);
+
   return true;
 }
 
 // ---------- Express App ----------
 async function startServer() {
   const app = express();
+
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
 
   const envReport = validateServerEnv(process.env);
+
   if (!envReport.isComplete) {
     console.info(
       `[Unfiltered26] Optional production env keys not set in this environment: ${envReport.missing.join(', ')}`
     );
   }
 
-  // Public runtime configuration (strictly non-secret values)
+  // Public runtime configuration
   app.get('/api/config', (_req, res) => {
     res.json({
       siteUrl: getPublicSiteUrl(),
       apkUrl: getApkUrl(),
       adTopScriptUrl: getValidScriptUrl(
-        process.env.NEXT_PUBLIC_AD_TOP_SCRIPT_URL || process.env.VITE_AD_TOP_SCRIPT_URL
+        process.env.NEXT_PUBLIC_AD_TOP_SCRIPT_URL ||
+          process.env.VITE_AD_TOP_SCRIPT_URL
       ),
       adBoxScriptUrl: getValidScriptUrl(
-        process.env.NEXT_PUBLIC_AD_BOX_SCRIPT_URL || process.env.VITE_AD_BOX_SCRIPT_URL
+        process.env.NEXT_PUBLIC_AD_BOX_SCRIPT_URL ||
+          process.env.VITE_AD_BOX_SCRIPT_URL
       ),
       aiConfigured: isAiConfigured(),
-      apkRewardRequired: Boolean((process.env.APK_REWARD_SECRET || '').trim()),
+      apkRewardRequired: Boolean(
+        (process.env.APK_REWARD_SECRET || '').trim()
+      ),
       envReady: envReport.isComplete,
     });
   });
 
-  // Safe health check (no secrets exposed)
+  // Health check
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
@@ -486,42 +613,62 @@ async function startServer() {
     });
   });
 
-  // Instant username availability check
+  // Username availability check
   app.get('/api/check-username', (req, res) => {
     const username = normalizeUsername(req.query.username);
+
     if (!username) {
-      res.json({ available: false, reason: 'Enter a username (3-20 characters).' });
-      return;
-    }
-    if (!USERNAME_REGEX.test(username)) {
       res.json({
         available: false,
-        reason: 'Use 3-20 letters, numbers, or underscores only.',
+        reason: 'Enter a username (3-20 letters).',
       });
       return;
     }
-    const taken = db.users.some((u) => u.username === username);
+
+    if (!USERNAME_REGEX.test(username)) {
+      res.json({
+        available: false,
+        reason:
+          'Use 3-20 letters only. No numbers, spaces, or special characters.',
+      });
+      return;
+    }
+
+    const taken = db.users.some(
+      (u) => u.username === username
+    );
+
     res.json({
       available: !taken,
       username,
       reason: taken
-        ? 'Already claimed! Try adding 26 or an underscore.'
+        ? 'Already claimed! Try another username.'
         : 'Available! Claim it now.',
     });
   });
 
-  // Public profile lookup for /u/:username
+  // Public profile lookup
   app.get('/api/user', (req, res) => {
     const username = normalizeUsername(req.query.username);
+
     if (!USERNAME_REGEX.test(username)) {
-      res.status(400).json({ error: 'Invalid username format.' });
+      res.status(400).json({
+        error: 'Invalid username format.',
+      });
       return;
     }
-    const user = db.users.find((u) => u.username === username);
+
+    const user = db.users.find(
+      (u) => u.username === username
+    );
+
     if (!user) {
-      res.status(404).json({ error: 'This Unfiltered26 link has not been claimed yet.' });
+      res.status(404).json({
+        error: 'This Unfiltered26 link has not been claimed yet.',
+      });
       return;
     }
+
     res.json({
       username: user.username,
       streakCount: user.streakCount,
@@ -529,15 +676,18 @@ async function startServer() {
     });
   });
 
-  // POST /api/claim-username
+  // Claim username
   app.post('/api/claim-username', (req, res) => {
     const username = normalizeUsername(req.body?.username);
+
     if (!USERNAME_REGEX.test(username)) {
       res.status(400).json({
-        error: 'Username must be 3-20 characters (letters, numbers, or underscores).',
+        error:
+          'Username must contain 3-20 letters only. No numbers, spaces, or special characters.',
       });
       return;
     }
+
     if (db.users.some((u) => u.username === username)) {
       res.status(409).json({
         error: `@${username} is already taken! Pick another handle.`,
@@ -562,10 +712,13 @@ async function startServer() {
       id: crypto.randomUUID(),
       recipientUsername: username,
       promptUsed: 'Welcome to Unfiltered26!',
-      content: `Yo @${username}! Your 2026 anonymous inbox is live. Share your 9:16 story card on WhatsApp Status, Instagram Stories, or TikTok to receive real confessions.`,
+      content:
+        `Yo @${username}! Your 2026 anonymous inbox is live. ` +
+        'Share your 9:16 story card on WhatsApp Status, Instagram Stories, or TikTok to receive real confessions.',
       hintDevice: 'Unfiltered26 Cloud Bot',
       hintLocation: 'Unfiltered26 HQ',
-      hintTimeStreak: `Joined at ${formatLagosTime(new Date())} • Message #1`,
+      hintTimeStreak:
+        `Joined at ${formatLagosTime(new Date())} • Message #1`,
       hintAiClue: null,
       unlockedTier: 0,
       senderIpHash: 'system_bot',
@@ -576,6 +729,7 @@ async function startServer() {
 
     db.users.push(user);
     db.messages.push(welcomeMsg);
+
     saveDb(db);
 
     res.status(201).json({
@@ -585,13 +739,21 @@ async function startServer() {
     });
   });
 
-  // GET /api/inbox?username=... (Requires Authorization: Bearer <secret_token>)
+  // Inbox
   app.get('/api/inbox', (req, res) => {
-    const user = requireAuthenticatedUser(req, res, req.query.username);
+    const user = requireAuthenticatedUser(
+      req,
+      res,
+      req.query.username
+    );
+
     if (!user) return;
 
     const today = todayDateString();
-    const daysSince = daysBetweenDates(user.lastActiveDate, today);
+    const daysSince = daysBetweenDates(
+      user.lastActiveDate,
+      today
+    );
 
     if (daysSince === 1) {
       user.streakCount += 1;
@@ -600,8 +762,16 @@ async function startServer() {
     }
 
     const userMessages = db.messages
-      .filter((m) => m.recipientUsername === user.username && !m.isBlocked)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      .filter(
+        (m) =>
+          m.recipientUsername === user.username &&
+          !m.isBlocked
+      )
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() -
+          new Date(a.createdAt).getTime()
+      );
 
     const blockedCount = db.blockedSenders.filter(
       (b) => b.recipientUsername === user.username
@@ -613,38 +783,61 @@ async function startServer() {
       blockedCount,
       totalReceived: userMessages.length,
       aiConfigured: isAiConfigured(),
-      apkRewardRequired: Boolean((process.env.APK_REWARD_SECRET || '').trim()),
+      apkRewardRequired: Boolean(
+        (process.env.APK_REWARD_SECRET || '').trim()
+      ),
     });
   });
 
-  // POST /api/send
+  // Send anonymous message
   app.post('/api/send', (req, res) => {
     const recipientUsername = normalizeUsername(
       req.body?.recipientUsername || req.body?.username
     );
-    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+
+    const content =
+      typeof req.body?.content === 'string'
+        ? req.body.content.trim()
+        : '';
+
     const promptUsed =
-      typeof req.body?.promptUsed === 'string' && req.body.promptUsed.trim().length > 0
+      typeof req.body?.promptUsed === 'string' &&
+      req.body.promptUsed.trim().length > 0
         ? req.body.promptUsed.trim().slice(0, 180)
         : 'Send me an anonymous message for 2026!';
 
     if (!USERNAME_REGEX.test(recipientUsername)) {
-      res.status(400).json({ error: 'Invalid recipient username.' });
+      res.status(400).json({
+        error: 'Invalid recipient username.',
+      });
       return;
     }
-    const recipient = db.users.find((u) => u.username === recipientUsername);
+
+    const recipient = db.users.find(
+      (u) => u.username === recipientUsername
+    );
+
     if (!recipient) {
-      res.status(404).json({ error: 'Recipient inbox does not exist.' });
+      res.status(404).json({
+        error: 'Recipient inbox does not exist.',
+      });
       return;
     }
+
     if (content.length < 1 || content.length > 500) {
-      res.status(400).json({ error: 'Write between 1 and 500 characters.' });
+      res.status(400).json({
+        error: 'Write between 1 and 500 characters.',
+      });
       return;
     }
 
     const safety = checkMessageSafety(content);
+
     if (!safety.ok) {
-      res.status(400).json({ error: safety.message, code: safety.code });
+      res.status(400).json({
+        error: safety.message,
+        code: safety.code,
+      });
       return;
     }
 
@@ -652,26 +845,40 @@ async function startServer() {
     const senderIpHash = hashValue(clientIp);
 
     const isBlocked = db.blockedSenders.some(
-      (b) => b.recipientUsername === recipientUsername && b.senderIpHash === senderIpHash
+      (b) =>
+        b.recipientUsername === recipientUsername &&
+        b.senderIpHash === senderIpHash
     );
+
     if (isBlocked) {
-      res.status(403).json({ error: 'You cannot send messages to this inbox.' });
+      res.status(403).json({
+        error: 'You cannot send messages to this inbox.',
+      });
       return;
     }
 
     if (!checkRateLimit(sendRateLimitMap, senderIpHash, 5)) {
-      res.status(429).json({ error: 'Slow down! Max 5 messages per minute.' });
+      res.status(429).json({
+        error: 'Slow down! Max 5 messages per minute.',
+      });
       return;
     }
 
     const priorCount = db.messages.filter(
-      (m) => m.recipientUsername === recipientUsername && m.senderIpHash === senderIpHash
+      (m) =>
+        m.recipientUsername === recipientUsername &&
+        m.senderIpHash === senderIpHash
     ).length;
 
     const now = new Date();
-    const device = parseUserAgentDevice(req.headers['user-agent']);
+    const device = parseUserAgentDevice(
+      req.headers['user-agent']
+    );
     const location = extractLocationHint(req);
-    const timeStreak = `Sent at ${formatLagosTime(now)} • Message #${priorCount + 1} from this person`;
+
+    const timeStreak =
+      `Sent at ${formatLagosTime(now)} • ` +
+      `Message #${priorCount + 1} from this person`;
 
     const message: MessageRecord = {
       id: crypto.randomUUID(),
@@ -699,19 +906,30 @@ async function startServer() {
     });
   });
 
-  // POST /api/unlock-hint
+  // Unlock message hint
   app.post('/api/unlock-hint', async (req, res) => {
-    const user = requireAuthenticatedUser(req, res, req.body?.username);
+    const user = requireAuthenticatedUser(
+      req,
+      res,
+      req.body?.username
+    );
+
     if (!user) return;
 
     const messageId =
-      typeof req.body?.messageId === 'string' ? req.body.messageId.trim() : '';
+      typeof req.body?.messageId === 'string'
+        ? req.body.messageId.trim()
+        : '';
+
     const adVerificationToken =
       typeof req.body?.adVerificationToken === 'string'
         ? req.body.adVerificationToken.trim()
         : '';
 
-    const requiredSecret = (process.env.APK_REWARD_SECRET || '').trim();
+    const requiredSecret = (
+      process.env.APK_REWARD_SECRET || ''
+    ).trim();
+
     if (!requiredSecret) {
       res.status(503).json({
         error:
@@ -729,10 +947,16 @@ async function startServer() {
     }
 
     const msg = db.messages.find(
-      (m) => m.id === messageId && m.recipientUsername === user.username && !m.isBlocked
+      (m) =>
+        m.id === messageId &&
+        m.recipientUsername === user.username &&
+        !m.isBlocked
     );
+
     if (!msg) {
-      res.status(404).json({ error: 'Message not found.' });
+      res.status(404).json({
+        error: 'Message not found.',
+      });
       return;
     }
 
@@ -742,6 +966,7 @@ async function startServer() {
     if (nextTier === 3 && !msg.hintAiClue) {
       try {
         const clue = await generateAiDetectiveClue(msg);
+
         if (!clue) {
           res.status(503).json({
             error:
@@ -749,53 +974,72 @@ async function startServer() {
           });
           return;
         }
+
         msg.hintAiClue = clue;
       } catch {
         res.status(502).json({
-          error: 'AI Detective provider failed to respond. Please retry shortly.',
+          error:
+            'AI Detective provider failed to respond. Please retry shortly.',
         });
         return;
       }
     }
 
     saveDb(db);
+
     res.json({
       ok: true,
       message: serializeMessageForOwner(msg),
     });
   });
 
-  // POST /api/repair-streak
+  // Repair streak
   app.post('/api/repair-streak', (req, res) => {
-    const user = requireAuthenticatedUser(req, res, req.body?.username);
+    const user = requireAuthenticatedUser(
+      req,
+      res,
+      req.body?.username
+    );
+
     if (!user) return;
 
     const adVerificationToken =
       typeof req.body?.adVerificationToken === 'string'
         ? req.body.adVerificationToken.trim()
         : '';
-    const requiredSecret = (process.env.APK_REWARD_SECRET || '').trim();
+
+    const requiredSecret = (
+      process.env.APK_REWARD_SECRET || ''
+    ).trim();
+
     if (!requiredSecret) {
       res.status(503).json({
         error: 'APK_REWARD_SECRET is not configured on this server yet.',
       });
       return;
     }
+
     if (!timingSafeEqualStr(adVerificationToken, requiredSecret)) {
       res.status(403).json({
-        error: 'Watch 2 rewarded ads in the Unfiltered26 Android APK to repair your streak.',
+        error:
+          'Watch 2 rewarded ads in the Unfiltered26 Android APK to repair your streak.',
       });
       return;
     }
 
     const adsWatched = Number(req.body?.adsWatched ?? 0);
+
     if (adsWatched < 2) {
-      res.status(400).json({ error: 'Complete both rewarded video ads to restore your streak.' });
+      res.status(400).json({
+        error:
+          'Complete both rewarded video ads to restore your streak.',
+      });
       return;
     }
 
     user.lastActiveDate = todayDateString();
     user.streakCount = Math.max(1, user.streakCount);
+
     saveDb(db);
 
     res.json({
@@ -804,34 +1048,54 @@ async function startServer() {
     });
   });
 
-  // POST /api/block-sender
+  // Block sender
   app.post('/api/block-sender', (req, res) => {
-    const user = requireAuthenticatedUser(req, res, req.body?.username);
+    const user = requireAuthenticatedUser(
+      req,
+      res,
+      req.body?.username
+    );
+
     if (!user) return;
 
     const messageId =
-      typeof req.body?.messageId === 'string' ? req.body.messageId.trim() : '';
+      typeof req.body?.messageId === 'string'
+        ? req.body.messageId.trim()
+        : '';
+
     const msg = db.messages.find(
-      (m) => m.id === messageId && m.recipientUsername === user.username
+      (m) =>
+        m.id === messageId &&
+        m.recipientUsername === user.username
     );
+
     if (!msg) {
-      res.status(404).json({ error: 'Message not found.' });
-      return;
-    }
-    if (msg.isSystemBot) {
-      msg.isBlocked = true;
-      saveDb(db);
-      res.json({
-        ok: true,
-        blockedCount: db.blockedSenders.filter((b) => b.recipientUsername === user.username)
-          .length,
+      res.status(404).json({
+        error: 'Message not found.',
       });
       return;
     }
 
+    if (msg.isSystemBot) {
+      msg.isBlocked = true;
+      saveDb(db);
+
+      res.json({
+        ok: true,
+        blockedCount: db.blockedSenders.filter(
+          (b) => b.recipientUsername === user.username
+        ).length,
+      });
+
+      return;
+    }
+
     const already = db.blockedSenders.some(
-      (b) => b.recipientUsername === user.username && b.senderIpHash === msg.senderIpHash
+      (b) =>
+        b.recipientUsername === user.username &&
+        b.senderIpHash === msg.senderIpHash
     );
+
     if (!already) {
       db.blockedSenders.push({
         id: crypto.randomUUID(),
@@ -842,45 +1106,67 @@ async function startServer() {
     }
 
     for (const item of db.messages) {
-      if (item.recipientUsername === user.username && item.senderIpHash === msg.senderIpHash) {
+      if (
+        item.recipientUsername === user.username &&
+        item.senderIpHash === msg.senderIpHash
+      ) {
         item.isBlocked = true;
       }
     }
+
     saveDb(db);
 
     res.json({
       ok: true,
-      blockedCount: db.blockedSenders.filter((b) => b.recipientUsername === user.username)
-        .length,
+      blockedCount: db.blockedSenders.filter(
+        (b) => b.recipientUsername === user.username
+      ).length,
     });
   });
 
-  // POST /api/report-abuse (Public & Inbox abuse reporting)
+  // Report abuse
   app.post('/api/report-abuse', (req, res) => {
-    const targetUsername = normalizeUsername(req.body?.targetUsername);
+    const targetUsername = normalizeUsername(
+      req.body?.targetUsername
+    );
+
     const messageId =
-      typeof req.body?.messageId === 'string' && req.body.messageId.trim()
+      typeof req.body?.messageId === 'string' &&
+      req.body.messageId.trim()
         ? req.body.messageId.trim()
         : null;
+
     const reason =
-      typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 80) : '';
+      typeof req.body?.reason === 'string'
+        ? req.body.reason.trim().slice(0, 80)
+        : '';
+
     const details =
-      typeof req.body?.details === 'string' && req.body.details.trim()
+      typeof req.body?.details === 'string' &&
+      req.body.details.trim()
         ? req.body.details.trim().slice(0, 500)
         : null;
 
     if (!USERNAME_REGEX.test(targetUsername)) {
-      res.status(400).json({ error: 'Valid target username is required.' });
+      res.status(400).json({
+        error: 'Valid target username is required.',
+      });
       return;
     }
+
     if (reason.length < 3) {
-      res.status(400).json({ error: 'Please select a reason for reporting.' });
+      res.status(400).json({
+        error: 'Please select a reason for reporting.',
+      });
       return;
     }
 
     const reporterIpHash = hashValue(getClientIp(req));
+
     if (!checkRateLimit(reportRateLimitMap, reporterIpHash, 5)) {
-      res.status(429).json({ error: 'Too many reports submitted. Try again in a minute.' });
+      res.status(429).json({
+        error: 'Too many reports submitted. Try again in a minute.',
+      });
       return;
     }
 
@@ -898,18 +1184,24 @@ async function startServer() {
     db.abuseReports.push(report);
     saveDb(db);
 
-    res.status(201).json({ ok: true, id: report.id });
+    res.status(201).json({
+      ok: true,
+      id: report.id,
+    });
   });
 
-  // Dynamic OG SVG preview image (/api/og/:username)
+  // Dynamic OG SVG preview image
   app.get('/api/og/:username', (req, res) => {
     const username = normalizeUsername(req.params.username);
+
     if (!USERNAME_REGEX.test(username)) {
       res.status(400).send('Invalid username');
       return;
     }
+
     const prompt =
-      typeof req.query.prompt === 'string' && req.query.prompt.trim().length > 0
+      typeof req.query.prompt === 'string' &&
+      req.query.prompt.trim().length > 0
         ? req.query.prompt.trim().slice(0, 88)
         : 'Send me an unfiltered anonymous message for 2026!';
 
@@ -929,6 +1221,7 @@ async function startServer() {
   <text x="330" y="476" font-family="Nunito, Arial, sans-serif" font-weight="800" font-size="32" fill="#FFFFFF" text-anchor="middle">Send anonymously →</text>
   <text x="1090" y="476" font-family="Plus Jakarta Sans, Arial, sans-serif" font-weight="700" font-size="26" fill="#777777" text-anchor="end">${safeHost}</text>
 </svg>`;
+
     res.setHeader('Content-Type', 'image/svg+xml');
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.send(svg);
@@ -940,16 +1233,20 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+
     app.use(express.static(distDir));
+
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
   const PORT = Number(process.env.PORT) || 3000;
+
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Unfiltered26 server running on port ${PORT}`);
   });
