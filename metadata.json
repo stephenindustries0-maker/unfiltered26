@@ -1,0 +1,6 @@
+{
+  "name": "Unfiltered26",
+  "description": "Playful anonymous Q&A and 2026 year-end confession platform with 8-category viral prompts, streak gamification, 9:16 story card generator, and 3-tier rewarded hint chests.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

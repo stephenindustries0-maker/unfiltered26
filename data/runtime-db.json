@@ -1,0 +1,34 @@
+{
+  "meta": {
+    "salt": "fcb7a9412728558d6cb18656577b704aeaa2099883922664"
+  },
+  "users": [
+    {
+      "id": "b8c2759e-8cbe-43dd-9fd8-64e058049acd",
+      "username": "stephen",
+      "tokenHash": "c36a1e1a8d006bc78140493894358231a3f7cbb60a98acf12a238665c4a516a9",
+      "streakCount": 1,
+      "lastActiveDate": "2026-12-25",
+      "createdAt": "2026-12-25T03:48:16.761Z"
+    }
+  ],
+  "messages": [
+    {
+      "id": "1dc7ab32-d937-4d9a-bdb5-6603b3093ea2",
+      "recipientUsername": "stephen",
+      "promptUsed": "Welcome to Unfiltered26!",
+      "content": "Yo @stephen! Your 2026 anonymous inbox is live. Share your 9:16 story card on WhatsApp Status, Instagram Stories, or TikTok to receive real confessions.",
+      "hintDevice": "Unfiltered26 Cloud Bot",
+      "hintLocation": "Unfiltered26 HQ",
+      "hintTimeStreak": "Joined at 4:48 AM • Message #1",
+      "hintAiClue": null,
+      "unlockedTier": 0,
+      "senderIpHash": "system_bot",
+      "isBlocked": false,
+      "isSystemBot": true,
+      "createdAt": "2026-12-25T03:48:16.761Z"
+    }
+  ],
+  "blockedSenders": [],
+  "abuseReports": []
+}
